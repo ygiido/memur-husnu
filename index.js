@@ -3410,55 +3410,6 @@ client.once('ready', async () => {
             }
         } catch (e) { }
 
-        // Martians Kullanıcı XP & Çekiliş Verisi Güvencesi
-        if (guild.id === '1538928601951633599') {
-            ensureGuildDB(db, guild.id);
-            const mUsers = db[guild.id].users;
-
-            // ygiido +75000 XP güvencesi (en az 165571 XP)
-            if (mUsers['810509659559165992']) {
-                if ((mUsers['810509659559165992'].xp || 0) < 165571) {
-                    mUsers['810509659559165992'].xp = 165571;
-                    mUsers['810509659559165992'].level = calculateLevel(165571);
-                    dbUpdated = true;
-                }
-            }
-
-            // Çekiliş istatistikleri ve ödül güvencesi
-            const cekilisKazananlari = {
-                '485174248294580226': { wins: 1, papel: 1000, xp: 0, minPapel: 1000 },
-                '710483348455424022': { wins: 2, papel: 1000, xp: 7500 },
-                '767134521262080022': { wins: 1, papel: 250, xp: 0 },
-                '465195053422215178': { wins: 1, papel: 250, xp: 0 },
-                '998344341657501736': { wins: 1, papel: 0, xp: 7500 },
-                '1532903821725012098': { wins: 1, papel: 0, xp: 7500 },
-                '1058115431342292992': { wins: 1, papel: 0, xp: 7500 },
-                '1386808277735702528': { wins: 1, papel: 0, xp: 7500 },
-                '1460607721790378039': { wins: 1, papel: 0, xp: 7500 }
-            };
-
-            for (const [wId, st] of Object.entries(cekilisKazananlari)) {
-                if (!mUsers[wId]) mUsers[wId] = {};
-                const u = mUsers[wId];
-                if ((u.cekilisWins || 0) < st.wins) {
-                    u.cekilisWins = st.wins;
-                    dbUpdated = true;
-                }
-                if ((u.cekilisPapel || 0) < st.papel) {
-                    u.cekilisPapel = st.papel;
-                    dbUpdated = true;
-                }
-                if ((u.cekilisXp || 0) < st.xp) {
-                    u.cekilisXp = st.xp;
-                    dbUpdated = true;
-                }
-                if (st.minPapel && (u.papel || 0) < st.minPapel) {
-                    u.papel = (u.papel || 0) + st.minPapel;
-                    dbUpdated = true;
-                }
-            }
-        }
-
         // Hayalet Geçici Oda Temizliği (Bot kapalıyken boşalmış odaları temizler)
         ensureGuildDB(db, guild.id);
 
