@@ -3093,7 +3093,6 @@ async function buildTopInviteView(guild, timeFilter = 'all') {
                 }
             }
         }
-        totalUsesCount = Array.from(userInvites.values()).reduce((sum, item) => sum + (item.count || 0), 0);
     } else {
         // Zaman filtreli (Son 1 gün, 1 hafta, 1 ay)
         const usersObj = guildDb.users || {};
@@ -3137,6 +3136,23 @@ async function buildTopInviteView(guild, timeFilter = 'all') {
             }
         }
     }
+
+    // Veritabanındaki sabitlenmiş totalInvites değerlerini her filtrede (Tüm Zamanlar, Ay, Hafta, Gün) tam olarak uygula
+    const allUsersObj = guildDb.users || {};
+    for (const [uid, u] of Object.entries(allUsersObj)) {
+        if (u.totalInvites !== undefined && u.totalInvites !== null) {
+            if (userInvites.has(uid)) {
+                userInvites.get(uid).count = u.totalInvites;
+            } else if (u.totalInvites > 0) {
+                userInvites.set(uid, {
+                    userId: uid,
+                    count: u.totalInvites,
+                    activeLinks: 0
+                });
+            }
+        }
+    }
+    totalUsesCount = Array.from(userInvites.values()).reduce((sum, item) => sum + (item.count || 0), 0);
 
     const sorted = Array.from(userInvites.values())
         .filter(item => item.count > 0)
