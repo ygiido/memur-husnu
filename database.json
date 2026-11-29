@@ -29,7 +29,10 @@
         "lastDaily": 1794049483232,
         "msgCount": 7,
         "lastMsgTime": 1795250574335,
-        "martiansBugTelafi5k15k": true
+        "martiansBugTelafi5k15k": true,
+        "cekilisWins": 1,
+        "cekilisPapel": 0,
+        "cekilisXp": 7500
       },
       "810509659559165992": {
         "jailCount": 0,
@@ -79,7 +82,10 @@
         "lastMsgTime": 1795565066341,
         "lastVoiceXp": 1795620196366,
         "martiansBugTelafi5k15k": true,
-        "lastDailyEventGift": "2026-11-25"
+        "lastDailyEventGift": "2026-11-25",
+        "cekilisWins": 1,
+        "cekilisPapel": 0,
+        "cekilisXp": 7500
       },
       "767134521262080022": {
         "jailCount": 0,
@@ -93,7 +99,10 @@
         "lastVoiceXp": 1795620286370,
         "msgCount": 13,
         "lastMsgTime": 1795382272101,
-        "martiansBugTelafi5k15k": true
+        "martiansBugTelafi5k15k": true,
+        "cekilisWins": 1,
+        "cekilisPapel": 250,
+        "cekilisXp": 0
       },
       "813052742724616232": {
         "jailCount": 0,
@@ -120,7 +129,10 @@
         "lastVoiceXp": 1795558520557,
         "msgCount": 2,
         "lastMsgTime": 1795381680588,
-        "martiansBugTelafi5k15k": true
+        "martiansBugTelafi5k15k": true,
+        "cekilisWins": 1,
+        "cekilisPapel": 0,
+        "cekilisXp": 7500
       },
       "728584306984878132": {
         "jailCount": 0,
@@ -348,7 +360,10 @@
         "msgCount": 6,
         "lastMsgTime": 1795528582121,
         "martiansBugTelafi5k15k": true,
-        "spentPapel": 500
+        "spentPapel": 500,
+        "cekilisWins": 2,
+        "cekilisPapel": 1000,
+        "cekilisXp": 7500
       },
       "1058115431342292992": {
         "jailCount": 0,
@@ -362,7 +377,10 @@
         "lastVoiceXp": 1795468723065,
         "msgCount": 19,
         "lastMsgTime": 1795534454347,
-        "martiansBugTelafi5k15k": true
+        "martiansBugTelafi5k15k": true,
+        "cekilisWins": 1,
+        "cekilisPapel": 0,
+        "cekilisXp": 7500
       },
       "819148633022136362": {
         "jailCount": 0,
@@ -599,7 +617,10 @@
         "lastLinkTime": 1794264294992,
         "martiansBugTelafi5k15k": true,
         "lastDaily": 1795546354993,
-        "lastDailyEventGift": "2026-11-24"
+        "lastDailyEventGift": "2026-11-24",
+        "cekilisWins": 1,
+        "cekilisPapel": 250,
+        "cekilisXp": 0
       },
       "1478871923378098317": {
         "jailCount": 0,
@@ -742,7 +763,10 @@
         "msgCount": 4,
         "lastMsgTime": 1794428045482,
         "martiansBugTelafi5k15k": true,
-        "lastVoiceXp": 1795033444819
+        "lastVoiceXp": 1795033444819,
+        "cekilisWins": 1,
+        "cekilisPapel": 0,
+        "cekilisXp": 7500
       },
       "217741659461386251": {
         "jailCount": 0,
@@ -1601,7 +1625,11 @@
         "inviterId": null,
         "inviteCode": null,
         "martiansBugTelafi5k15k": true,
-        "xp": 5000
+        "xp": 5000,
+        "cekilisWins": 1,
+        "cekilisPapel": 1000,
+        "cekilisXp": 0,
+        "papel": 1000
       },
       "743850397940318339": {
         "jailCount": 0,
@@ -2113,6 +2141,66 @@
           "710483348455424022"
         ],
         "endedAt": 1795453586938
+      },
+      "1575642487433863191": {
+        "messageId": "1575642487433863191",
+        "channelId": "1561645077632258121",
+        "guildId": "1538928601951633599",
+        "prize": "7500 XP",
+        "winnersCount": 1,
+        "endsAt": 1795905647000,
+        "createdAt": 1795819247000,
+        "hostedBy": "810509659559165992",
+        "requiredRoleId": null,
+        "minLevel": null,
+        "participants": [
+          "710483348455424022",
+          "485174248294580226",
+          "767134521262080022",
+          "465195053422215178",
+          "998344341657501736",
+          "1532903821725012098",
+          "1058115431342292992",
+          "1386808277735702528",
+          "1460607721790378039",
+          "971802605909057546",
+          "1538548872450674801"
+        ],
+        "ended": true,
+        "winners": [
+          "710483348455424022"
+        ],
+        "endedAt": 1795905647000
+      },
+      "1575642562868289629": {
+        "messageId": "1575642562868289629",
+        "channelId": "1561645077632258121",
+        "guildId": "1538928601951633599",
+        "prize": "1000 Papel",
+        "winnersCount": 1,
+        "endsAt": 1795905667000,
+        "createdAt": 1795819267000,
+        "hostedBy": "810509659559165992",
+        "requiredRoleId": null,
+        "minLevel": null,
+        "participants": [
+          "710483348455424022",
+          "485174248294580226",
+          "767134521262080022",
+          "465195053422215178",
+          "998344341657501736",
+          "1532903821725012098",
+          "1058115431342292992",
+          "1386808277735702528",
+          "1460607721790378039",
+          "971802605909057546",
+          "1538548872450674801"
+        ],
+        "ended": true,
+        "winners": [
+          "485174248294580226"
+        ],
+        "endedAt": 1795905667000
       }
     },
     "buttonRoles": {

@@ -2141,33 +2141,38 @@ async function endGiveaway(guild, giveawayId, isReroll = false) {
 
     const winnersText = winners.map(id => `<@${id}>`).join(', ');
 
-    // 1. Otomatik Papel Ödülü Kontrolü (Ödül adında Papel geçiyorsa kazananlara otomatik yatırılır)
+    // 1. Otomatik Ödül Kontrolü (Papel ve XP ödülleri ayrıştırılır)
     let autoDeliverNote = '';
-    let dmExplain = '';
+    let dmExplainParts = [];
     const papelMatch = gw.prize.match(/(\d[\d\.\,]*)\s*papel/i);
     const xpMatch = gw.prize.match(/(\d[\d\.\,]*)\s*(xp|exp|deneyim)/i);
     let matchingRole = null;
 
+    let papelAmount = 0;
+    let xpAmount = 0;
+
     if (papelMatch) {
         const rawNum = papelMatch[1].replace(/\./g, '').replace(/,/g, '');
-        const papelAmount = parseInt(rawNum, 10);
-        if (papelAmount > 0) {
-            winners.forEach(wId => {
-                if (!guildDb.users[wId]) guildDb.users[wId] = {};
-                guildDb.users[wId].papel = (guildDb.users[wId].papel || 0) + papelAmount;
-            });
-            saveDB(db);
-            autoDeliverNote = `\n💰 **Otomatik Teslim:** Kazananların Papel cüzdanına **+${papelAmount.toLocaleString('tr-TR')} Papel** aktarıldı!`;
-            dmExplain = `Cüzdanınıza **+${papelAmount.toLocaleString('tr-TR')} Papel** otomatik olarak aktarılmıştır. /profil komutundan bakiyenizi görebilirsiniz.`;
-        }
-    } else if (xpMatch) {
+        papelAmount = parseInt(rawNum, 10) || 0;
+    }
+    if (xpMatch) {
         const rawNum = xpMatch[1].replace(/\./g, '').replace(/,/g, '');
-        const xpAmount = parseInt(rawNum, 10);
-        if (xpAmount > 0) {
-            for (const wId of winners) {
-                if (!guildDb.users[wId]) guildDb.users[wId] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0, xp: 0, level: 0, papel: 0 };
-                const uData = guildDb.users[wId];
+        xpAmount = parseInt(rawNum, 10) || 0;
+    }
+
+    if (papelAmount > 0 || xpAmount > 0) {
+        for (const wId of winners) {
+            if (!guildDb.users[wId]) guildDb.users[wId] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0, xp: 0, level: 0, papel: 0 };
+            const uData = guildDb.users[wId];
+            uData.cekilisWins = (uData.cekilisWins || 0) + 1;
+
+            if (papelAmount > 0) {
+                uData.papel = (uData.papel || 0) + papelAmount;
+                uData.cekilisPapel = (uData.cekilisPapel || 0) + papelAmount;
+            }
+            if (xpAmount > 0) {
                 uData.xp = (uData.xp || 0) + xpAmount;
+                uData.cekilisXp = (uData.cekilisXp || 0) + xpAmount;
                 const newLvl = calculateLevel(uData.xp);
                 if (newLvl > (uData.level || 0)) {
                     uData.level = newLvl;
@@ -2180,16 +2185,27 @@ async function endGiveaway(guild, giveawayId, isReroll = false) {
                     }
                 }
             }
-            saveDB(db);
-            autoDeliverNote = `\n⚡ **Otomatik Teslim:** Kazananların hesabına **+${xpAmount.toLocaleString('tr-TR')} XP** otomatik olarak eklendi!`;
-            dmExplain = `Hesabınıza **+${xpAmount.toLocaleString('tr-TR')} XP** otomatik olarak tanımlanmıştır. /profil veya /rank komutundan güncel seviyenizi görebilirsiniz.`;
         }
+        saveDB(db);
+
+        const notes = [];
+        if (papelAmount > 0) {
+            notes.push(`💰 Kazananların cüzdanına **+${papelAmount.toLocaleString('tr-TR')} Papel**`);
+            dmExplainParts.push(`Cüzdanınıza **+${papelAmount.toLocaleString('tr-TR')} Papel** aktarıldı.`);
+        }
+        if (xpAmount > 0) {
+            notes.push(`⚡ Kazananların hesabına **+${xpAmount.toLocaleString('tr-TR')} XP**`);
+            dmExplainParts.push(`Hesabınıza **+${xpAmount.toLocaleString('tr-TR')} XP** eklendi.`);
+        }
+        autoDeliverNote = `\n🎁 **Otomatik Teslim:** ${notes.join(' ve ')} tanımlandı!`;
     } else {
         // 2. Otomatik Rol Ödülü Kontrolü (Ödül sunucudaki bir role aitse otomatik rol verilir)
         const cleanPrizeName = gw.prize.replace(/rolü|rolu|role/gi, '').trim().toLowerCase();
         matchingRole = guild.roles.cache.find(r => r.name.toLowerCase() === cleanPrizeName || r.name.toLowerCase() === gw.prize.trim().toLowerCase());
         if (matchingRole) {
             for (const wId of winners) {
+                if (!guildDb.users[wId]) guildDb.users[wId] = {};
+                guildDb.users[wId].cekilisWins = (guildDb.users[wId].cekilisWins || 0) + 1;
                 try {
                     const member = guild.members.cache.get(wId) || await guild.members.fetch(wId).catch(() => null);
                     if (member && !member.roles.cache.has(matchingRole.id)) {
@@ -2197,14 +2213,21 @@ async function endGiveaway(guild, giveawayId, isReroll = false) {
                     }
                 } catch (e) { }
             }
+            saveDB(db);
             autoDeliverNote = `\n🎭 **Otomatik Teslim:** Kazanan üyelere <@&${matchingRole.id}> rolü bot tarafından otomatik olarak verildi!`;
-            dmExplain = `Sunucuda **${matchingRole.name}** rolünüz profilinize otomatik olarak tanımlandı!`;
+            dmExplainParts.push(`Sunucuda **${matchingRole.name}** rolünüz profilinize otomatik olarak tanımlandı!`);
         } else {
             // 3. Manuel Teslim (Nitro, Kod veya Fiziksel Ödüller)
+            for (const wId of winners) {
+                if (!guildDb.users[wId]) guildDb.users[wId] = {};
+                guildDb.users[wId].cekilisWins = (guildDb.users[wId].cekilisWins || 0) + 1;
+            }
+            saveDB(db);
             autoDeliverNote = `\n📦 **Ödül Teslimi:** <@${gw.hostedBy}> lütfen kazanan üye(ler)e özel mesaj (DM) üzerinden ödüllerini iletiniz.`;
-            dmExplain = `Ödülünüzü teslim almak için lütfen çekilişi düzenleyen <@${gw.hostedBy}> ile iletişime geçiniz veya yetkilinin size DM atmasını bekleyiniz.`;
+            dmExplainParts.push(`Ödülünüzü teslim almak için lütfen çekilişi düzenleyen <@${gw.hostedBy}> ile iletişime geçiniz veya yetkilinin size DM atmasını bekleyiniz.`);
         }
     }
+    const dmExplain = dmExplainParts.join(' ') + ' /profil komutundan çekiliş başarılarınızı görebilirsiniz.';
 
     if (message) {
         const baseEmbed = (message.embeds && message.embeds[0]) ? EmbedBuilder.from(message.embeds[0]) : new EmbedBuilder();
@@ -2757,6 +2780,9 @@ function buildUserProfileCard(targetUser, guild, guildDb) {
     const xp = uData.xp || 0;
     const papel = uData.papel || 0;
     const spentPapel = uData.spentPapel || 0;
+    const cekilisWins = uData.cekilisWins || 0;
+    const cekilisPapel = uData.cekilisPapel || 0;
+    const cekilisXp = uData.cekilisXp || 0;
     const isOptedOut = Boolean(uData.xpDisabled);
     const level = calculateLevel(xp);
     const nextLvl = getNextLevelInfo(xp);
@@ -2839,7 +2865,11 @@ function buildUserProfileCard(targetUser, guild, guildDb) {
             `> ${targetText}\n\n` +
             `**💰 PAPEL CÜZDANI & EKONOMİ**\n` +
             `> 💵 **Mevcut Bakiye:** **${papel.toLocaleString('tr-TR')} Papel**\n` +
-            `> 💸 **Toplam Harcanan:** \`${spentPapel.toLocaleString('tr-TR')} Papel\`\n` +
+            `> 💸 **Toplam Harcanan:** \`${spentPapel.toLocaleString('tr-TR')} Papel\`\n\n` +
+            `**🎉 ÇEKİLİŞ BAŞARILARI**\n` +
+            `> 🏆 **Kazanılan Çekiliş:** \`${cekilisWins.toLocaleString('tr-TR')} Adet\`\n` +
+            `> 💰 **Kazanılan Papel:** \`${cekilisPapel.toLocaleString('tr-TR')} Papel\`\n` +
+            `> ⚡ **Kazanılan XP:** \`${cekilisXp.toLocaleString('tr-TR')} XP\`\n` +
             (tempRolesText ? `\n**⏳ AKTİF SÜRELİ ROLLERİNİZ**\n${tempRolesText}\n` : '')
         )
         .setThumbnail(targetUser.displayAvatarURL({ dynamic: true, size: 256 }))
