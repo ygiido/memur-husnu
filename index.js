@@ -3080,23 +3080,20 @@ async function buildTopInviteView(guild, timeFilter = 'all') {
 
         // Veritabanındaki kümülatif totalInvites değerlerini de birleştir
         for (const [uid, u] of Object.entries(usersObj)) {
-            if (u.totalInvites && u.totalInvites > 0) {
+            if (u.totalInvites !== undefined && u.totalInvites !== null) {
                 if (!userInvites.has(uid)) {
                     userInvites.set(uid, {
                         userId: uid,
                         count: u.totalInvites,
                         activeLinks: 0
                     });
-                    totalUsesCount += u.totalInvites;
                 } else {
                     const entry = userInvites.get(uid);
-                    if (u.totalInvites > entry.count) {
-                        totalUsesCount += (u.totalInvites - entry.count);
-                        entry.count = u.totalInvites;
-                    }
+                    entry.count = u.totalInvites;
                 }
             }
         }
+        totalUsesCount = Array.from(userInvites.values()).reduce((sum, item) => sum + (item.count || 0), 0);
     } else {
         // Zaman filtreli (Son 1 gün, 1 hafta, 1 ay)
         const usersObj = guildDb.users || {};
@@ -3403,7 +3400,7 @@ client.once('ready', async () => {
             for (const [invId, sumUses] of Object.entries(userActiveUses)) {
                 ensureGuildDB(db, guild.id);
                 if (!db[guild.id].users[invId]) db[guild.id].users[invId] = {};
-                if ((db[guild.id].users[invId].totalInvites || 0) < sumUses) {
+                if (db[guild.id].users[invId].totalInvites === undefined) {
                     db[guild.id].users[invId].totalInvites = sumUses;
                     dbUpdated = true;
                 }

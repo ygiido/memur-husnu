@@ -59,7 +59,7 @@
           "isabet": 1,
           "vuruldu": 0
         },
-        "totalInvites": 145,
+        "totalInvites": 17,
         "bonus75kXpVerildi": true
       },
       "1143497130409996328": {
@@ -6558,7 +6558,8 @@
         "level": 0,
         "papel": 0,
         "msgCount": 1,
-        "lastMsgTime": 1794146398568
+        "lastMsgTime": 1794146398568,
+        "totalInvites": 17
       },
       "871427809250279515": {
         "jailCount": 0,
@@ -6608,7 +6609,7 @@
         "papel": 0,
         "msgCount": 2,
         "lastMsgTime": 1793999472663,
-        "totalInvites": 6
+        "totalInvites": 17
       }
     },
     "tempRooms": {},
@@ -6657,7 +6658,7 @@
         "msgCount": 2,
         "lastMsgTime": 1795114025743,
         "lastAgac": 1795621854858,
-        "totalInvites": 1
+        "totalInvites": 17
       },
       "1386808277735702528": {
         "jailCount": 0,
