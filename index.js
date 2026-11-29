@@ -424,6 +424,7 @@ process.on('SIGINT', () => handleShutdown('SIGINT'));
 // Geçici Hafıza Haritaları (Spam, Davet, Ses Süresi, Cooldown ve Nuke Takibi)
 const spamMap = new Map();
 const invitesCache = new Map();
+const vanityCache = new Map();
 const voiceTimerMap = new Map();
 const vcCooldownMap = new Map();
 const renameCooldownMap = new Map();
@@ -2972,9 +2973,14 @@ function buildLeaderboardView(guild, guildDb, type = 'xp', targetUserId = null) 
 
 async function buildTopInviteView(guild, timeFilter = 'all') {
     let invites = new Map();
+    let vanityData = null;
     try {
-        const fetched = await guild.invites.fetch();
+        const [fetched, vData] = await Promise.all([
+            guild.invites.fetch().catch(() => new Map()),
+            guild.fetchVanityData().catch(() => null)
+        ]);
         invites = fetched;
+        vanityData = vData;
     } catch (err) { }
 
     const db = getDB();
@@ -2998,6 +3004,7 @@ async function buildTopInviteView(guild, timeFilter = 'all') {
     // Kullanıcı bazlı davet verileri
     const userInvites = new Map();
     let totalUsesCount = 0;
+    let vanityFilterCount = 0;
 
     if (timeFilter === 'all') {
         for (const invite of invites.values()) {
@@ -3020,7 +3027,7 @@ async function buildTopInviteView(guild, timeFilter = 'all') {
         const usersObj = guildDb.users || {};
         const dbJoinCounts = {};
         for (const [uid, u] of Object.entries(usersObj)) {
-            if (u.inviterId) {
+            if (u.inviterId && u.inviterId !== 'VANITY') {
                 dbJoinCounts[u.inviterId] = (dbJoinCounts[u.inviterId] || 0) + 1;
             }
         }
@@ -3040,20 +3047,44 @@ async function buildTopInviteView(guild, timeFilter = 'all') {
                 }
             }
         }
+
+        // Veritabanındaki kümülatif totalInvites değerlerini de birleştir
+        for (const [uid, u] of Object.entries(usersObj)) {
+            if (u.totalInvites && u.totalInvites > 0) {
+                if (!userInvites.has(uid)) {
+                    userInvites.set(uid, {
+                        userId: uid,
+                        count: u.totalInvites,
+                        activeLinks: 0
+                    });
+                    totalUsesCount += u.totalInvites;
+                } else {
+                    const entry = userInvites.get(uid);
+                    if (u.totalInvites > entry.count) {
+                        totalUsesCount += (u.totalInvites - entry.count);
+                        entry.count = u.totalInvites;
+                    }
+                }
+            }
+        }
     } else {
         // Zaman filtreli (Son 1 gün, 1 hafta, 1 ay)
         const usersObj = guildDb.users || {};
         for (const [uid, u] of Object.entries(usersObj)) {
-            if (u.inviterId && u.lastJoin && (now - u.lastJoin <= currentLimit)) {
-                totalUsesCount += 1;
-                if (!userInvites.has(u.inviterId)) {
-                    userInvites.set(u.inviterId, {
-                        userId: u.inviterId,
-                        count: 0,
-                        activeLinks: 0
-                    });
+            if (u.lastJoin && (now - u.lastJoin <= currentLimit)) {
+                if (u.inviterId === 'VANITY') {
+                    vanityFilterCount += 1;
+                } else if (u.inviterId) {
+                    totalUsesCount += 1;
+                    if (!userInvites.has(u.inviterId)) {
+                        userInvites.set(u.inviterId, {
+                            userId: u.inviterId,
+                            count: 0,
+                            activeLinks: 0
+                        });
+                    }
+                    userInvites.get(u.inviterId).count += 1;
                 }
-                userInvites.get(u.inviterId).count += 1;
             }
         }
 
@@ -3085,14 +3116,21 @@ async function buildTopInviteView(guild, timeFilter = 'all') {
         .sort((a, b) => b.count - a.count);
 
     const top15 = sorted.slice(0, 15);
+    const vanityCode = (vanityData && vanityData.code) || guild.vanityURLCode;
+    const vanityUses = (vanityData && vanityData.uses) !== undefined ? vanityData.uses : (guild.vanityURLUses || 0);
+
     let desc = `### 📨 ${guild.name} — En Çok Davet Yapanlar\n` +
         `⏱️ **Zaman Filtresi:** \`${filterLabel}\`\n\n` +
         `📊 **DÖNEMLİK DAVET İSTATİSTİKLERİ**\n` +
         `> 🔗 **Aktif Davet Linki:** \`${invites.size} adet\`\n` +
-        `> 👥 **Bu Dönemde Gelen Üye:** \`${totalUsesCount.toLocaleString('tr-TR')}\`\n`;
+        `> 👥 **Kayıtlı Davet Kullanımı:** \`${totalUsesCount.toLocaleString('tr-TR')}\`\n`;
 
-    if (guild.vanityURLCode && timeFilter === 'all') {
-        desc += `> 🌐 **Özel Vanity URL (.gg/${guild.vanityURLCode}):** \`${(guild.vanityURLUses || 0).toLocaleString('tr-TR')} kullanım\`\n`;
+    if (vanityCode) {
+        if (timeFilter === 'all') {
+            desc += `> 🌐 **Özel Vanity URL (.gg/${vanityCode}):** \`${vanityUses.toLocaleString('tr-TR')} kullanım\`\n`;
+        } else if (vanityFilterCount > 0) {
+            desc += `> 🌐 **Özel Vanity URL ile Katılan:** \`${vanityFilterCount.toLocaleString('tr-TR')} üye\`\n`;
+        }
     }
     desc += `\n**🏆 EN ÇOK DAVET EDEN İLK ${top15.length} ÜYE**\n`;
 
@@ -3314,6 +3352,33 @@ client.once('ready', async () => {
                 voiceTimerMap.set(`${guild.id}-${vs.id}`, Date.now());
             }
         });
+
+        // Davet ve Özel URL (Vanity) önbelleğini başlat ve aktif davetleri veritabanına senkronize et
+        try {
+            const [fetchedInvites, vanityData] = await Promise.all([
+                guild.invites.fetch().catch(() => new Map()),
+                guild.fetchVanityData().catch(() => null)
+            ]);
+            const gInvMap = new Map();
+            const userActiveUses = {};
+            fetchedInvites.forEach(inv => {
+                gInvMap.set(inv.code, inv.uses);
+                if (inv.inviter && inv.uses > 0) {
+                    userActiveUses[inv.inviter.id] = (userActiveUses[inv.inviter.id] || 0) + inv.uses;
+                }
+            });
+            invitesCache.set(guild.id, gInvMap);
+            if (vanityData) vanityCache.set(guild.id, vanityData.uses);
+
+            for (const [invId, sumUses] of Object.entries(userActiveUses)) {
+                ensureGuildDB(db, guild.id);
+                if (!db[guild.id].users[invId]) db[guild.id].users[invId] = {};
+                if ((db[guild.id].users[invId].totalInvites || 0) < sumUses) {
+                    db[guild.id].users[invId].totalInvites = sumUses;
+                    dbUpdated = true;
+                }
+            }
+        } catch (e) { }
 
         // Hayalet Geçici Oda Temizliği (Bot kapalıyken boşalmış odaları temizler)
         ensureGuildDB(db, guild.id);
@@ -9089,21 +9154,43 @@ client.on('guildMemberAdd', async member => {
     let inviteCode = null;
 
     try {
-        const newInvites = await member.guild.invites.fetch();
-        const oldInvites = invitesCache.get(member.guild.id) ? invitesCache.get(member.guild.id) : new Map();
-        const usedInvite = newInvites.find(inv => {
-            const prevUses = oldInvites.get(inv.code) ? oldInvites.get(inv.code) : 0;
-            return inv.uses > prevUses;
-        });
+        const [newInvites, newVanity] = await Promise.all([
+            member.guild.invites.fetch().catch(() => new Map()),
+            member.guild.fetchVanityData().catch(() => null)
+        ]);
+        const oldInvites = invitesCache.get(member.guild.id) || new Map();
+        const prevVanityUses = vanityCache.get(member.guild.id) || 0;
 
-        newInvites.forEach(inv => oldInvites.set(inv.code, inv.uses));
-        invitesCache.set(member.guild.id, oldInvites);
+        // 1. Özel Sunucu Bağlantısı (Vanity URL) kontrolü
+        if (newVanity && newVanity.uses > prevVanityUses) {
+            vanityCache.set(member.guild.id, newVanity.uses);
+            inviteCode = member.guild.vanityURLCode || newVanity.code || 'Özel URL';
+            inviterId = 'VANITY';
+            inviteMsg = `🌐 **Özel Sunucu Bağlantısı** (\`.gg/${inviteCode}\` - Toplam **${newVanity.uses}** kullanım)`;
+        } else {
+            // 2. Normal davet kodları kontrolü
+            const usedInvite = newInvites.find(inv => {
+                const prevUses = oldInvites.get(inv.code) || 0;
+                return inv.uses > prevUses;
+            });
 
-        if (usedInvite && usedInvite.inviter) {
-            inviterId = usedInvite.inviter.id;
-            inviteCode = usedInvite.code;
-            inviteMsg = `<@${usedInvite.inviter.id}> (\`${usedInvite.code}\` koduyla - Toplam **${usedInvite.uses}** kullanım)`;
+            if (usedInvite && usedInvite.inviter) {
+                inviterId = usedInvite.inviter.id;
+                inviteCode = usedInvite.code;
+                inviteMsg = `<@${usedInvite.inviter.id}> (\`${usedInvite.code}\` koduyla - Toplam **${usedInvite.uses}** kullanım)`;
+
+                // Davet edenin kümülatif sayacını artır (link silinse bile bot hafızasında kalsın)
+                ensureGuildDB(db, member.guild.id);
+                if (!db[member.guild.id].users[inviterId]) db[member.guild.id].users[inviterId] = {};
+                db[member.guild.id].users[inviterId].totalInvites = (db[member.guild.id].users[inviterId].totalInvites || 0) + 1;
+            }
         }
+
+        // Önbellekleri güncelle
+        const updatedCache = new Map();
+        newInvites.forEach(inv => updatedCache.set(inv.code, inv.uses));
+        invitesCache.set(member.guild.id, updatedCache);
+        if (newVanity) vanityCache.set(member.guild.id, newVanity.uses);
     } catch (e) { }
 
     userData.lastJoin = Date.now();
