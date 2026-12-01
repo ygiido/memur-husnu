@@ -3426,6 +3426,17 @@ client.once('ready', async () => {
         // Hayalet Geçici Oda Temizliği (Bot kapalıyken boşalmış odaları temizler)
         ensureGuildDB(db, guild.id);
 
+        // Tek seferlik Martians ygiido -50.000 XP düzeltmesi (RAM/Shutdown ezilmesini önler)
+        if (guild.id === '1538928601951633599') {
+            const yUser = db[guild.id].users['810509659559165992'];
+            if (yUser && !yUser.xp50kGeriAlindi2026) {
+                yUser.xp = Math.max(0, (yUser.xp || 0) - 50000);
+                yUser.level = calculateLevel(yUser.xp);
+                yUser.xp50kGeriAlindi2026 = true;
+                dbUpdated = true;
+            }
+        }
+
         // Mevcut botları ve sunucu sahibini otomatik olarak beyaz listeye ekle
         if (!Array.isArray(db[guild.id].botWhitelist)) db[guild.id].botWhitelist = [];
         guild.members.cache.filter(m => m.user?.bot).forEach(b => {
