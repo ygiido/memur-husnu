@@ -2701,6 +2701,8 @@ function buildMarketView(guild, guildDb, user) {
     const hasTicket = Boolean(guildDb.piyango?.biletler?.[user.id]);
     const rawTicket = hasTicket ? guildDb.piyango.biletler[user.id] : null;
     const ticketNo = typeof rawTicket === 'object' && rawTicket !== null ? rawTicket.no : rawTicket;
+    const piyangoKatilimci = Object.keys(guildDb.piyango?.biletler || {}).length;
+    const piyangoHavuz = 500000 + (piyangoKatilimci * 100);
 
     const selectOptions = [];
     let marketListing = '';
@@ -2731,8 +2733,8 @@ function buildMarketView(guild, guildDb, user) {
     }
 
     const ticketStatusText = hasTicket
-        ? `🎟️ **Piyango Biletiniz:** \`#${ticketNo}\` *(Alındı)* ✅`
-        : `🎟️ **Milli Piyango Bileti:** \`100 Papel\` *(Aşağıdaki butondan satın alabilirsiniz)*`;
+        ? `🎟️ **Piyango Biletiniz:** \`#${ticketNo}\` *(Alındı)* ✅\n> 🏆 **Güncel İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*`
+        : `🎟️ **Milli Piyango Bileti:** \`100 Papel\` *(Aşağıdaki butondan satın alabilirsiniz)*\n> 🏆 **Güncel İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*`;
 
     const embed = new EmbedBuilder()
         .setAuthor({ name: `${guild.name} • Resmi Papel Marketi`, iconURL: guild.iconURL({ dynamic: true }) || undefined })
@@ -5515,14 +5517,17 @@ client.on('interactionCreate', async interaction => {
                     piyango.biletler[interaction.user.id] = ticketNo;
                     saveDB(db);
 
+                    const katilimciSayisi = Object.keys(piyango.biletler).length;
+                    const totalHavuz = 500000 + (katilimciSayisi * 100);
+
                     const embed = new EmbedBuilder()
                         .setTitle('🎟️ Yılbaşı Özel Piyango Biletiniz Kesildi!')
                         .setDescription(
                             `Tebrikler <@${interaction.user.id}>! Büyük 2027 yılbaşı çekilişinde yerinizi aldınız. 🎉\n\n` +
                             `🎫 **Şanslı Bilet Numaranız:** \`#${ticketNo}\`\n` +
                             `💰 **Ödenen Tutar:** \`100 Papel\`\n` +
-                            `👥 **Toplam Katılımcı:** \`${Object.keys(piyango.biletler).length} Kişi\`\n` +
-                            `🏆 **Mevcut İkramiye Havuzu:** \`${Object.keys(piyango.biletler).length * 100} Papel\`\n\n` +
+                            `👥 **Toplam Katılımcı:** \`${katilimciSayisi} Kişi\`\n` +
+                            `🏆 **Mevcut İkramiye Havuzu:** \`${totalHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${(katilimciSayisi * 100).toLocaleString('tr-TR')} Bilet)*\n\n` +
                             `*Çekiliş yılbaşı gecesi yetkililer tarafından gerçekleştirilecektir. Bol şanslar!* 🍀`
                         )
                         .setColor(0x2ecc71)
@@ -5541,13 +5546,16 @@ client.on('interactionCreate', async interaction => {
                         });
                     }
 
+                    const katilimciSayisi = Object.keys(piyango.biletler).length;
+                    const totalHavuz = 500000 + (katilimciSayisi * 100);
+
                     const embed = new EmbedBuilder()
                         .setTitle('🎫 Yılbaşı Piyango Biletiniz')
                         .setDescription(
                             `Sayın <@${interaction.user.id}>,\n\n` +
                             `🎫 **Bilet Numaranız:** \`#${ticketNo}\`\n` +
-                            `🏆 **Toplam Katılımcı Sayısı:** \`${Object.keys(piyango.biletler).length} Kişi\`\n` +
-                            `💰 **Toplam İkramiye Havuzu:** \`${Object.keys(piyango.biletler).length * 100} Papel\`\n\n` +
+                            `🏆 **Toplam Katılımcı Sayısı:** \`${katilimciSayisi} Kişi\`\n` +
+                            `💰 **Toplam İkramiye Havuzu:** \`${totalHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${(katilimciSayisi * 100).toLocaleString('tr-TR')} Bilet)*\n\n` +
                             `*Çekiliş sonuçları açıklandığında bilet numaranızın eşleşmesi halinde ikramiyeniz doğrudan hesabınıza aktarılacaktır.*`
                         )
                         .setColor(0x3498db)
@@ -5559,7 +5567,7 @@ client.on('interactionCreate', async interaction => {
 
                 if (islem === 'liste') {
                     const entries = Object.entries(piyango.biletler);
-                    const totalHavuz = entries.length * 100;
+                    const totalHavuz = 500000 + (entries.length * 100);
 
                     let listStr = entries.slice(0, 25).map(([uid, tNo]) => `> • <@${uid}> ➔ Bilet: \`#${tNo}\``).join('\n');
                     if (entries.length > 25) listStr += `\n> *...ve ${entries.length - 25} kişi daha.*`;
@@ -5569,7 +5577,7 @@ client.on('interactionCreate', async interaction => {
                         .setTitle('🎟️ Yılbaşı Piyangosu — Katılımcı Tablosu')
                         .setDescription(
                             `💰 **Toplam Bilet:** \`${entries.length} Adet\`\n` +
-                            `💎 **Büyük İkramiye Havuzu:** \`${totalHavuz.toLocaleString('tr-TR')} Papel\`\n\n` +
+                            `💎 **Büyük İkramiye Havuzu:** \`${totalHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${(entries.length * 100).toLocaleString('tr-TR')} Bilet)*\n\n` +
                             `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
                             `### Katılımcı Listesi:\n${listStr}`
                         )
@@ -5593,10 +5601,11 @@ client.on('interactionCreate', async interaction => {
                     }
 
                     // Havuz ve Dağıtım:
+                    // Temel Ödül: 500.000 Papel + Katılan kişi başı 100 Papel
                     // 1. Büyük İkramiye: %60
                     // 2. İkinci İkramiye: %30
                     // Amorti (Son hanesi tutanlara bilet iadesi 100 Papel)
-                    const totalHavuz = entries.length * 100;
+                    const totalHavuz = 500000 + (entries.length * 100);
                     const grandPrize = Math.floor(totalHavuz * 0.60);
                     const secondPrize = Math.floor(totalHavuz * 0.30);
 
@@ -5639,6 +5648,7 @@ client.on('interactionCreate', async interaction => {
                         .setTitle('🎉 BÜYÜK YILBAŞI PİYANGO ÇEKİLİŞİ TAMAMLANDI! 🎆')
                         .setDescription(
                             `Beklenen an geldi! Noter huzurunda ve Memur Hüsnü gözetiminde yapılan çekiliş sonuçları belli oldu! 🥂🎊\n\n` +
+                            `💎 **Toplam İkramiye Havuzu:** \`${totalHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${entries.length} Katılımcı)*\n` +
                             `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
                             `### 🥇 BÜYÜK İKRAMİYE KAZANANI (%60)\n` +
                             `> 👑 <@${grandWinnerId}> — Bilet: **#${grandTicket}**\n` +
@@ -7367,10 +7377,12 @@ client.on('interactionCreate', async interaction => {
                 saveDB(db);
 
                 // Market görünümünü güncelle ve ephemeral yanıt ver
+                const piyangoKatilimci = Object.keys(piyango.biletler).length;
+                const piyangoHavuz = 500000 + (piyangoKatilimci * 100);
                 const newView = buildMarketView(interaction.guild, db[guildId], interaction.user);
                 await interaction.update(newView).catch(() => { });
                 return interaction.followUp({
-                    content: `🎉 **Tebrikler!** \`100 Papel\` karşılığında **#${ticketNo}** numaralı 2027 Yılbaşı Piyango Biletiniz başarıyla alındı! Bol şanslar dileriz! 🍀`,
+                    content: `🎉 **Tebrikler!** \`100 Papel\` karşılığında **#${ticketNo}** numaralı 2027 Yılbaşı Piyango Biletiniz başarıyla alındı!\n🏆 **Güncel İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)* — Bol şanslar! 🍀`,
                     ephemeral: true
                 });
             }
