@@ -2013,7 +2013,7 @@ function buildEkonomiDashboard(guildDb) {
             `• **Mesaj:** Her mesaj 5-12 XP (45 sn cooldown) | **Her 100 mesajda 1 Papel** *(%2 şansla ekstra damla)*\n` +
             `• **Ses Odası:** Her 1.5 dakika 10-20 XP (30 sn soğuma süresi, Yayın/Kamera 1.5x) | **Her 10 dakikada 1 Papel**\n` +
             `• **Süreli Roller:** Markete süreli roller (örn: 2 hafta özel oda izni) eklenebilir. Süre bitince bot rolü otomatik kaldırır.\n` +
-            `• **Günlük Maaş:** \`/gunluk\` 24 saatte bir **1 Papel** ile sınırlıdır.\n` +
+            `• **Günlük Maaş:** \`/gunluk\` 24 saatte bir **5 - 15 Papel** arası rastgele ödül verir.\n` +
             `• **Aktarım:** Sadece yöneticiler (\`/papel-ver\`, \`/papel-al\`) işlem yapabilir.`
         )
         .setColor(0x2b2d31)
@@ -3716,7 +3716,7 @@ client.once('ready', async () => {
         },
         {
             name: 'gunluk',
-            description: '24 saatlik günlük 1 Papel ödülünüzü toplar (Kişiye Özel).'
+            description: '24 saatlik günlük rastgele 5-15 Papel ödülünüzü toplar.'
         },
         {
             name: 'yazitura',
@@ -5020,16 +5020,17 @@ client.on('interactionCreate', async interaction => {
                     const remHours = Math.floor(remainingMs / (1000 * 60 * 60));
                     const remMins = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
                     return interaction.editReply({
-                        content: `⏳ Günlük papel ödülünü zaten aldınız! Tekrar alabilmek için **${remHours} saat ${remMins} dakika** beklemelisiniz. *(Günlük papel alımı günde 1 adetle sınırlıdır)*`
+                        content: `⏳ Günlük papel ödülünü zaten aldınız! Tekrar alabilmek için **${remHours} saat ${remMins} dakika** beklemelisiniz. *(Günlük ödül 24 saatte 1 kez alınabilir)*`
                     });
                 }
 
+                const gunlukOdul = Math.floor(Math.random() * 11) + 5; // 5 ile 15 arasında rastgele (dahil)
                 uData.lastDaily = now;
-                uData.papel += 1;
+                uData.papel += gunlukOdul;
                 saveDB(db);
 
                 return interaction.editReply({
-                    content: `🎉 Tebrikler! 24 saatlik günlük **1 Papel** 💵 ödülünüzü aldınız.\nGüncel Bakiyeniz: **${uData.papel} Papel**`
+                    content: `🎉 Tebrikler! 24 saatlik günlük **${gunlukOdul} Papel** 💵 ödülünüzü aldınız.\nGüncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
                 });
             }
 
@@ -7533,7 +7534,7 @@ client.on('interactionCreate', async interaction => {
                         `**💵 Papel (Para) ve Market:**\n` +
                         `• Her **100 mesajda 1 Papel** kazanırsınız *(%2 şansla 2 Papel şanslı damla)*.\n` +
                         `• Ses odasında her **10 dakikada 1 Papel** kazanırsınız.\n` +
-                        `• Günde 1 defa \`/gunluk\` yazarak **1 Papel** maaş alabilirsiniz.\n` +
+                        `• Günde 1 defa \`/gunluk\` yazarak **5 - 15 Papel** arası rastgele maaş alabilirsiniz.\n` +
                         `• Papellerinizi \`/market\` üzerinden roller satın almak için kullanabilirsiniz.\n\n` +
                         `**⏳ Süreli Roller:**\n` +
                         `• Markette süresi belirtilen roller (örn: \`<2 hafta>\` veya \`<aylık>\`) satın alındığında hemen başlar.\n` +
