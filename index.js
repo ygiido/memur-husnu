@@ -2754,7 +2754,7 @@ function buildMarketView(guild, guildDb, user) {
             `• Süreli rollerin süresi bittiğinde bot rolü profilinizden güvenle geri alır.`
         )
         .setThumbnail(guild.iconURL({ dynamic: true, size: 256 }) || undefined)
-        .setFooter({ text: 'Not: Bu market ekranı ve işlemler sadece size özeldir • Memur Hüsnü' })
+        .setFooter({ text: guild.id === '1538928601951633599' ? 'MARTIANS Resmi Papel Marketi • Memur Hüsnü' : 'Not: Bu market ekranı ve işlemler sadece size özeldir • Memur Hüsnü' })
         .setTimestamp();
 
     const components = [];
@@ -4068,8 +4068,29 @@ client.on('interactionCreate', async interaction => {
         // 1. SLASH KOMUTLARI (/panel, /yaz, /hapis, /af, /sil)
         // ------------------------------------------------------------------------
         if (interaction.isChatInputCommand()) {
-            await interaction.deferReply({ ephemeral: true }).catch(() => { });
             const { commandName } = interaction;
+            const MARTIANS_GUILD_ID = '1538928601951633599';
+            const MARTIANS_BOT_KOMUT_ID = '1538928602630983791';
+            const MARTIANS_PUBLIC_COMMANDS = new Set([
+                'profil', 'rank', 'siralama', 'top', 'market', 'gunluk',
+                'yazitura', 'slot', 'blackjack', 'bj', 'radyo',
+                'agac', 'kartopu', 'piyango'
+            ]);
+
+            const isMartians = guildId === MARTIANS_GUILD_ID;
+            const isPublicCommand = MARTIANS_PUBLIC_COMMANDS.has(commandName);
+
+            // Martians sunucusunda public komutlar sadece #bot-komut kanalında kullanılabilir (Yöneticiler muaf)
+            if (isMartians && isPublicCommand && !isAdmin && interaction.channelId !== MARTIANS_BOT_KOMUT_ID) {
+                return interaction.reply({
+                    content: `⚠️ **/${commandName}** komutunu bu kanalda kullanamazsın!\n👉 Lütfen tüm bot komutları için <#${MARTIANS_BOT_KOMUT_ID}> kanalını kullan.`,
+                    ephemeral: true
+                }).catch(() => { });
+            }
+
+            // Martians sunucusunda yönetim komutları hariç public komutlar herkese görünür (ephemeral kapalı)
+            const deferEphemeral = !(isMartians && isPublicCommand);
+            await interaction.deferReply({ ephemeral: deferEphemeral }).catch(() => { });
 
             if (commandName === 'panel') {
                 if (!isAdmin) return safeReply(interaction, { content: 'Bu kontrol panelini sadece Sunucu Yöneticileri açabilir.', ephemeral: true });
