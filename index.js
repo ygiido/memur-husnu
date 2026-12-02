@@ -3377,7 +3377,7 @@ client.once('ready', async () => {
     const db = getDB();
     if (db.botStatus) {
         client.user.setPresence({
-            activities: [{ name: db.botStatus, type: ActivityType.Playing }],
+            activities: [{ name: db.botStatus, type: ActivityType.Streaming, url: 'https://www.twitch.tv/discord' }],
             status: 'online'
         });
     }
@@ -4638,12 +4638,12 @@ client.on('interactionCreate', async interaction => {
 
                 if (yeniDurum.length > 0) {
                     client.user.setPresence({
-                        activities: [{ name: yeniDurum, type: ActivityType.Playing }],
+                        activities: [{ name: yeniDurum, type: ActivityType.Streaming, url: 'https://www.twitch.tv/discord' }],
                         status: 'online'
                     });
                     db.botStatus = yeniDurum;
                     saveDB(db);
-                    return safeReply(interaction, { content: `✅ Botun durumu başarıyla **"${yeniDurum}"** *(Oynuyor)* olarak güncellendi.`, ephemeral: true });
+                    return safeReply(interaction, { content: `✅ Botun durumu başarıyla **"${yeniDurum}"** *(Yayın yapıyor)* olarak güncellendi.`, ephemeral: true });
                 } else {
                     client.user.setPresence({ activities: [] });
                     delete db.botStatus;
@@ -8247,12 +8247,12 @@ client.on('interactionCreate', async interaction => {
 
                 if (statusVal.length > 0) {
                     client.user.setPresence({
-                        activities: [{ name: statusVal, type: ActivityType.Playing }],
+                        activities: [{ name: statusVal, type: ActivityType.Streaming, url: 'https://www.twitch.tv/discord' }],
                         status: 'online'
                     });
                     db.botStatus = statusVal;
                     saveDB(db);
-                    return interaction.editReply({ content: `✅ Botun durumu başarıyla **"${statusVal}"** *(Oynuyor)* olarak güncellendi.` });
+                    return interaction.editReply({ content: `✅ Botun durumu başarıyla **"${statusVal}"** *(Yayın yapıyor)* olarak güncellendi.` });
                 } else {
                     client.user.setPresence({ activities: [] });
                     delete db.botStatus;
