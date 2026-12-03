@@ -1762,7 +1762,7 @@ function buildHomeDashboard(guild) {
     return { content: '', embeds: [embed], components: [...buildDashboardButtons('home')] };
 }
 
-function buildAyarDashboard(guildDb) {
+function buildAyarDashboard(guildDb, extraRow = null) {
     const getRole = (id) => id ? `<@&${id}>` : 'Atanmamış';
     const getCh = (id) => id ? `<#${id}>` : 'Atanmamış';
     const trackerCount = Array.isArray(guildDb.trackers) ? guildDb.trackers.length : 0;
@@ -1788,8 +1788,8 @@ function buildAyarDashboard(guildDb) {
             { name: '🛡️ Güvenlik ve Koruma Durumu', value: `Link/Reklam: **${guildDb.linkEngel ? '🟢 AÇIK' : '🔴 KAPALI'}**\nKüfür Koruması: **${guildDb.kufurEngel ? '🟢 AÇIK' : '🔴 KAPALI'}** *(+${customKufurCount} özel kelime)*\nCaps Lock: **${guildDb.capsEngel !== false ? '🟢 AÇIK' : '🔴 KAPALI'}**\nİzinsiz Bot Engeli: **${guildDb.antiBot !== false ? '🟢 AÇIK' : '🔴 KAPALI'}** *(+${botWhitelistCount} beyaz listede)*\nAnti-Nuke: **${guildDb.antiNuke !== false ? '🟢 AÇIK' : '🔴 KAPALI'}** *(10sn / 5 silme)*\nAnti-Raid: **${guildDb.antiRaid !== false ? '🟢 AÇIK' : '🔴 KAPALI'}** *(≤ 15 günlük hesap)*\nOto-Cevap: **${guildDb.otoCevap !== false ? '🟢 AÇIK' : '🔴 KAPALI'}**`, inline: false }
         );
 
-    // Hızlı Aç/Kapat Butonları (5 Temel Güvenlik Kalkanı)
-    const toggleRow = new ActionRowBuilder().addComponents(
+    // Hızlı Aç/Kapat Butonları (Tüm 7 Güvenlik ve Koruma Kalkanı)
+    const toggleRow1 = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
             .setCustomId('btn_quick_toggle_kufur')
             .setLabel(guildDb.kufurEngel ? 'Küfür: Açık' : 'Küfür: Kapalı')
@@ -1799,17 +1799,28 @@ function buildAyarDashboard(guildDb) {
             .setLabel(guildDb.linkEngel ? 'Link: Açık' : 'Link: Kapalı')
             .setStyle(guildDb.linkEngel ? ButtonStyle.Success : ButtonStyle.Secondary),
         new ButtonBuilder()
+            .setCustomId('btn_quick_toggle_caps')
+            .setLabel(guildDb.capsEngel !== false ? 'Caps Lock: Açık' : 'Caps Lock: Kapalı')
+            .setStyle(guildDb.capsEngel !== false ? ButtonStyle.Success : ButtonStyle.Secondary),
+        new ButtonBuilder()
             .setCustomId('btn_quick_toggle_antibot')
             .setLabel(guildDb.antiBot !== false ? 'Anti-Bot: Açık' : 'Anti-Bot: Kapalı')
             .setStyle(guildDb.antiBot !== false ? ButtonStyle.Success : ButtonStyle.Secondary),
         new ButtonBuilder()
             .setCustomId('btn_quick_toggle_antinuke')
             .setLabel(guildDb.antiNuke !== false ? 'Anti-Nuke: Açık' : 'Anti-Nuke: Kapalı')
-            .setStyle(guildDb.antiNuke !== false ? ButtonStyle.Success : ButtonStyle.Danger),
+            .setStyle(guildDb.antiNuke !== false ? ButtonStyle.Success : ButtonStyle.Danger)
+    );
+
+    const toggleRow2 = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
             .setCustomId('btn_quick_toggle_antiraid')
             .setLabel(guildDb.antiRaid !== false ? 'Anti-Raid: Açık' : 'Anti-Raid: Kapalı')
-            .setStyle(guildDb.antiRaid !== false ? ButtonStyle.Success : ButtonStyle.Danger)
+            .setStyle(guildDb.antiRaid !== false ? ButtonStyle.Success : ButtonStyle.Danger),
+        new ButtonBuilder()
+            .setCustomId('btn_quick_toggle_oto')
+            .setLabel(guildDb.otoCevap !== false ? 'Oto-Cevap: Açık' : 'Oto-Cevap: Kapalı')
+            .setStyle(guildDb.otoCevap !== false ? ButtonStyle.Success : ButtonStyle.Secondary)
     );
 
     const menuRow = new ActionRowBuilder().addComponents(
@@ -1840,7 +1851,11 @@ function buildAyarDashboard(guildDb) {
             ])
     );
 
-    return { content: '', embeds: [embed], components: [...buildDashboardButtons('ayar'), toggleRow, menuRow] };
+    const components = extraRow
+        ? [...buildDashboardButtons('ayar'), toggleRow1, menuRow, extraRow]
+        : [...buildDashboardButtons('ayar'), toggleRow1, toggleRow2, menuRow];
+
+    return { content: '', embeds: [embed], components };
 }
 
 function buildLogDashboard(guildDb) {
@@ -5893,9 +5908,7 @@ client.on('interactionCreate', async interaction => {
                             .setPlaceholder('Atanacak rolü listeden seçin...')
                             .setMaxValues(1)
                     );
-                    const panelData = buildAyarDashboard(db[guildId]);
-                    panelData.components.push(roleSelect);
-                    return interaction.update(panelData);
+                    return interaction.update(buildAyarDashboard(db[guildId], roleSelect));
                 }
 
                 if (secim === 'reset_oto_rol') {
@@ -5935,9 +5948,7 @@ client.on('interactionCreate', async interaction => {
                             .setPlaceholder('Silmek istediğiniz yasaklı kelimeyi seçin...')
                             .addOptions(options)
                     );
-                    const panelData = buildAyarDashboard(db[guildId]);
-                    panelData.components.push(selectMenu);
-                    return interaction.update(panelData);
+                    return interaction.update(buildAyarDashboard(db[guildId], selectMenu));
                 }
 
                 if (secim === 'add_stream_tracker') {
@@ -5970,9 +5981,7 @@ client.on('interactionCreate', async interaction => {
                             .setPlaceholder('Silmek istediğiniz kanalı seçin...')
                             .addOptions(trackerOptions)
                     );
-                    const panelData = buildAyarDashboard(db[guildId]);
-                    panelData.components.push(selectMenu);
-                    return interaction.update(panelData);
+                    return interaction.update(buildAyarDashboard(db[guildId], selectMenu));
                 }
 
                 if (secim === 'manage_bot_whitelist') {
@@ -5982,9 +5991,7 @@ client.on('interactionCreate', async interaction => {
                             .setPlaceholder('Beyaz listeye eklenecek veya kaldırılacak bot/üyeyi seçin...')
                             .setMaxValues(1)
                     );
-                    const panelData = buildAyarDashboard(db[guildId]);
-                    panelData.components.push(userSelect);
-                    return interaction.update(panelData);
+                    return interaction.update(buildAyarDashboard(db[guildId], userSelect));
                 }
 
                 if (secim === 'set_bot_status') {
@@ -6018,9 +6025,7 @@ client.on('interactionCreate', async interaction => {
                             .setChannelTypes(chTypeMap[secim])
                             .setMaxValues(1)
                     );
-                    const panelData = buildAyarDashboard(db[guildId]);
-                    panelData.components.push(chSelect);
-                    return interaction.update(panelData);
+                    return interaction.update(buildAyarDashboard(db[guildId], chSelect));
                 }
             }
 
