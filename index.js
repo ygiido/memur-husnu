@@ -452,6 +452,7 @@ function ensureGuildDB(db, guildId) {
     if (db[guildId].xpEnabled === undefined) db[guildId].xpEnabled = true;
     if (db[guildId].gamesEnabled === undefined) db[guildId].gamesEnabled = true;
     if (db[guildId].otoRol === undefined) db[guildId].otoRol = null;
+    if (db[guildId].oneriKanal === undefined) db[guildId].oneriKanal = null;
     if (!db[guildId].yilbasiAgac) db[guildId].yilbasiAgac = { level: 1, exp: 0, totalGelistirme: 0 };
     if (!db[guildId].piyango) db[guildId].piyango = { aktif: true, biletFiyati: 100, biletler: {} };
     if (!Array.isArray(db[guildId].etkinlikRolSahipleri)) db[guildId].etkinlikRolSahipleri = [];
@@ -1783,7 +1784,7 @@ function buildAyarDashboard(guildDb) {
         .setColor(0x2b2d31)
         .addFields(
             { name: '👥 Rol Yapılandırması', value: `Alt Yönetim (Mod): ${getRole(guildDb.altYetkiliRol || guildDb.yetkiliRol)}\nÜst Yönetim (Admin): ${getRole(guildDb.ustYetkiliRol)}\nMuaf: ${getRole(guildDb.muafRol)}\nCezalı (Jail): ${getRole(guildDb.jailRol)}\nSicilli: ${getRole(guildDb.sicilRol)}\nOto-Rol: ${getRole(guildDb.otoRol)}`, inline: true },
-            { name: '🎙️ Ses ve Yayın', value: `Oda Paneli Kanalı: ${getCh(guildDb.odaKanal)}\nOda Kategorisi: ${getCh(guildDb.odaKategori)}\nDuyuru Kanalı: ${getCh(guildDb.duyuruKanal)}\nTakip Edilen: **${trackerCount} kanal**`, inline: true },
+            { name: '🎙️ Ses, Yayın & Öneri', value: `Oda Paneli Kanalı: ${getCh(guildDb.odaKanal)}\nOda Kategorisi: ${getCh(guildDb.odaKategori)}\nDuyuru Kanalı: ${getCh(guildDb.duyuruKanal)}\nÖneri Kanalı: ${getCh(guildDb.oneriKanal)}\nTakip Edilen: **${trackerCount} kanal**`, inline: true },
             { name: '🛡️ Güvenlik ve Koruma Durumu', value: `Link/Reklam: **${guildDb.linkEngel ? '🟢 AÇIK' : '🔴 KAPALI'}**\nKüfür Koruması: **${guildDb.kufurEngel ? '🟢 AÇIK' : '🔴 KAPALI'}** *(+${customKufurCount} özel kelime)*\nCaps Lock: **${guildDb.capsEngel !== false ? '🟢 AÇIK' : '🔴 KAPALI'}**\nİzinsiz Bot Engeli: **${guildDb.antiBot !== false ? '🟢 AÇIK' : '🔴 KAPALI'}** *(+${botWhitelistCount} beyaz listede)*\nAnti-Nuke: **${guildDb.antiNuke !== false ? '🟢 AÇIK' : '🔴 KAPALI'}** *(10sn / 5 silme)*\nAnti-Raid: **${guildDb.antiRaid !== false ? '🟢 AÇIK' : '🔴 KAPALI'}** *(≤ 15 günlük hesap)*\nOto-Cevap: **${guildDb.otoCevap !== false ? '🟢 AÇIK' : '🔴 KAPALI'}**`, inline: false }
         );
 
@@ -1828,6 +1829,7 @@ function buildAyarDashboard(guildDb) {
                 { label: 'Geçici Oda Paneli Metin Kanalı Seç (Ve Paneli Kur)', description: 'Metin kanalına "Oda Oluştur" butonlu paneli kurar ve gönderir.', value: 'odaKanal' },
                 { label: 'Geçici Oda Kategorisi Seç', description: 'Açılan özel ses odalarının toplanacağı kategori.', value: 'odaKategori' },
                 { label: 'Yayın & İçerik Duyuru Kanalı Seç', description: 'YouTube, Kick ve Twitch bildirimlerinin paylaşılacağı metin kanalı.', value: 'duyuruKanal' },
+                { label: 'Öneri Kanalı Seç (/oneri)', description: 'Üyelerin /oneri komutuyla gönderdiği önerilerin düşeceği metin kanalı.', value: 'oneriKanal' },
                 { label: 'Duyuru Bildirim Rolü Seç', description: 'Duyurularda etiketlenecek rol (Atanmazsa @everyone).', value: 'duyuruRol' },
                 { label: 'Yayıncı / Kanal Ekle (YT, Kick, Twitch)', description: 'Otomatik takip edilecek kanal linkini girin.', value: 'add_stream_tracker' },
                 { label: 'Takip Edilen Kanalları Listele / Sil', description: 'Kayıtlı yayıncı kanallarını listeleyin veya kaldırın.', value: 'list_stream_trackers' },
@@ -3990,6 +3992,10 @@ client.once('ready', async () => {
             options: [
                 { name: 'rol', type: 8, description: 'Tüm katılımcılara dağıtılacak Hatıra Rolü', required: true }
             ]
+        },
+        {
+            name: 'oneri',
+            description: 'Sunucu için yeni bir öneri gönderir (Açılan pencereye yazabilirsiniz).'
         }
     ];
 
@@ -4069,6 +4075,44 @@ client.on('interactionCreate', async interaction => {
         // ------------------------------------------------------------------------
         if (interaction.isChatInputCommand()) {
             const { commandName } = interaction;
+
+            // /oneri komutu doğrudan Modal açacağı için deferReply öncesinde işlenir
+            if (commandName === 'oneri') {
+                const oneriKanalId = db[guildId].oneriKanal;
+                if (!oneriKanalId) {
+                    return interaction.reply({
+                        content: '❌ Bu sunucuda henüz bir **Öneri Kanalı** ayarlanmamış! Yöneticiler `/panel` üzerinden öneri kanalını seçebilir.',
+                        ephemeral: true
+                    }).catch(() => { });
+                }
+
+                const modal = new ModalBuilder()
+                    .setCustomId('modal_oneri_gonder')
+                    .setTitle('💡 Yeni Öneri Gönder');
+
+                const baslikInput = new TextInputBuilder()
+                    .setCustomId('oneri_baslik')
+                    .setLabel('Öneri Başlığı')
+                    .setPlaceholder('Örn: Yeni Oyun Kanalı, Etkinlik Fikri, Rol Önerisi...')
+                    .setStyle(TextInputStyle.Short)
+                    .setRequired(true)
+                    .setMaxLength(100);
+
+                const icerikInput = new TextInputBuilder()
+                    .setCustomId('oneri_icerik')
+                    .setLabel('Önerinizin Detayı')
+                    .setPlaceholder('Önerinizi anlaşılır ve detaylı şekilde yazın...')
+                    .setStyle(TextInputStyle.Paragraph)
+                    .setRequired(true)
+                    .setMaxLength(1500);
+
+                modal.addComponents(
+                    new ActionRowBuilder().addComponents(baslikInput),
+                    new ActionRowBuilder().addComponents(icerikInput)
+                );
+
+                return interaction.showModal(modal).catch(() => { });
+            }
             const MARTIANS_GUILD_ID = '1538928601951633599';
             const MARTIANS_BOT_KOMUT_ID = '1538928602630983791';
             const MARTIANS_PUBLIC_COMMANDS = new Set([
@@ -5962,6 +6006,7 @@ client.on('interactionCreate', async interaction => {
                 // Topluluk Duyuru Kanalları (GuildAnnouncement) Desteği
                 const chTypeMap = {
                     'duyuruKanal': [ChannelType.GuildText, ChannelType.GuildAnnouncement],
+                    'oneriKanal': [ChannelType.GuildText, ChannelType.GuildAnnouncement],
                     'odaKanal': [ChannelType.GuildText, ChannelType.GuildAnnouncement],
                     'odaKategori': [ChannelType.GuildCategory]
                 };
@@ -8259,6 +8304,51 @@ client.on('interactionCreate', async interaction => {
                     delete db.botStatus;
                     saveDB(db);
                     return interaction.editReply({ content: '✅ Botun durum mesajı temizlendi/sıfırlandı.' });
+                }
+            }
+
+            if (interaction.customId === 'modal_oneri_gonder') {
+                await interaction.deferReply({ ephemeral: true }).catch(() => { });
+                const baslik = interaction.fields.getTextInputValue('oneri_baslik')?.trim();
+                const icerik = interaction.fields.getTextInputValue('oneri_icerik')?.trim();
+                const oneriKanalId = db[guildId].oneriKanal;
+
+                if (!oneriKanalId) {
+                    return interaction.editReply({ content: '❌ Bu sunucuda henüz bir **Öneri Kanalı** ayarlanmamış.' });
+                }
+
+                const targetChannel = interaction.guild.channels.cache.get(oneriKanalId) || await interaction.guild.channels.fetch(oneriKanalId).catch(() => null);
+                if (!targetChannel || !targetChannel.isTextBased()) {
+                    return interaction.editReply({ content: '❌ Ayarlı olan öneri kanalı bulunamadı veya mesaj gönderilemiyor. Lütfen bir yöneticiye bildirin.' });
+                }
+
+                const embed = new EmbedBuilder()
+                    .setAuthor({
+                        name: `${interaction.user.username} • Yeni Öneri`,
+                        iconURL: interaction.user.displayAvatarURL({ dynamic: true })
+                    })
+                    .setTitle(`💡 ${baslik}`)
+                    .setDescription(
+                        `>>> ${icerik}\n\n` +
+                        `👤 **Öneriyi Yapan:** <@${interaction.user.id}> (\`${interaction.user.tag}\`)\n` +
+                        `📅 **Tarih:** <t:${Math.floor(Date.now() / 1000)}:f>`
+                    )
+                    .setColor(0xf1c40f)
+                    .setThumbnail(interaction.user.displayAvatarURL({ dynamic: true, size: 256 }))
+                    .setFooter({
+                        text: `${interaction.guild.name} • Öneri Sistemi`,
+                        iconURL: interaction.guild.iconURL({ dynamic: true }) || undefined
+                    })
+                    .setTimestamp();
+
+                try {
+                    const sentMsg = await targetChannel.send({ embeds: [embed] });
+                    await sentMsg.react('👍').catch(() => { });
+                    await sentMsg.react('👎').catch(() => { });
+                    addLiveLog(`[YENİ ÖNERİ] ${interaction.user.tag} -> ${baslik} (#${targetChannel.name})`);
+                    return interaction.editReply({ content: `✅ Öneriniz başarıyla <#${targetChannel.id}> kanalına gönderildi! Katkınız için teşekkürler. 💡` });
+                } catch (err) {
+                    return interaction.editReply({ content: `❌ Öneri gönderilirken bir hata oluştu: ${err.message}` });
                 }
             }
 
