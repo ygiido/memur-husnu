@@ -1629,18 +1629,27 @@ async function handleProfanity(message, db, guildId) {
 // GELİŞMİŞ REKLAM & LİNK KORUMASI (BEYAZ LİSTE, GİZLİ LİNK & DAVET İSTİSNASI)
 // ============================================================================
 const allowedLinkDomains = [
-    'youtube.com', 'youtu.be', 'twitch.tv', 'kick.com', 'spotify.com',
+    'youtube.com', 'youtu.be', 'twitch.tv', 'kick.com', 'kick.gg', 'spotify.com',
     'discord.com', 'discordapp.com', 'tenor.com', 'giphy.com', 'github.com',
     'instagram.com', 'twitter.com', 'x.com', 'tiktok.com'
 ];
 
-function isForbiddenLink(content, guildInvites = []) {
+// Link beyaz listesine alınan özel kanallar (MARTIANS #yayın-kesi̇tleri̇)
+const KICK_LINK_WHITELIST_CHANNELS = new Set(['1538930274555924570']);
+
+function isForbiddenLink(content, guildInvites = [], channelId = null) {
     if (!content) return false;
     let clean = content;
 
+    // #yayın-kesi̇tleri̇ gibi beyaz listedeki kanallarda Kick linkleri (https:// olsa da olmasa da) serbesttir
+    const isKickWhitelistedChannel = Boolean(channelId && KICK_LINK_WHITELIST_CHANNELS.has(channelId));
+    if (isKickWhitelistedChannel) {
+        clean = clean.replace(/(?:https?:\/\/)?(?:www\.|clips\.|files\.|stream\.)?kick\.(?:com|gg)(?:\/[^\s]*)?/gi, '');
+    }
+
     // 1. Standart URL Tespiti
     const urlPattern = /(https?:\/\/[^\s]+|discord\.gg\/[^\s]+)/gi;
-    const matches = content.match(urlPattern) || [];
+    const matches = clean.match(urlPattern) || [];
 
     for (let u of matches) {
         let full = u.startsWith('http') ? u : 'https://' + u;
@@ -8894,7 +8903,7 @@ client.on('messageCreate', async message => {
         const currentGuildInvites = cachedInv ? Array.from(cachedInv.keys()) : [];
         if (message.guild.vanityURLCode) currentGuildInvites.push(message.guild.vanityURLCode);
 
-        if (isForbiddenLink(message.content, currentGuildInvites)) {
+        if (isForbiddenLink(message.content, currentGuildInvites, message.channel.id)) {
             await handleLinkViolation(message, db, guildId);
             return;
         }
@@ -9037,7 +9046,7 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
                 const currentGuildInvites = cachedInv ? Array.from(cachedInv.keys()) : [];
                 if (newMessage.guild.vanityURLCode) currentGuildInvites.push(newMessage.guild.vanityURLCode);
 
-                if (isForbiddenLink(newMessage.content, currentGuildInvites)) {
+                if (isForbiddenLink(newMessage.content, currentGuildInvites, newMessage.channel.id)) {
                     await handleLinkViolation(newMessage, db, guildId);
                     return;
                 }
