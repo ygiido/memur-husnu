@@ -4085,6 +4085,59 @@ client.on('interactionCreate', async interaction => {
         const isAltYonetim = Boolean(isUstYonetim || hasRole(db[guildId].altYetkiliRol) || hasRole(db[guildId].yetkiliRol));
         const isYetkili = isAltYonetim; // Geriye dönük uyumluluk
 
+        // Özel Sahip Kilidi (/panel üzerindeki TÜM ayarlar ve /yaz komutu yalnızca ygiido'ya özeldir)
+        const SUPER_OWNER_ID = '810509659559165992';
+        const isSuperOwner = interaction.user.id === SUPER_OWNER_ID;
+
+        const OWNER_ONLY_EXACT_IDS = new Set([
+            'nav_panel_home', 'nav_panel_ayar', 'nav_panel_log', 'nav_panel_ticket',
+            'nav_panel_info', 'nav_panel_ekonomi', 'nav_panel_cekilis', 'nav_panel_buttonrole',
+            'btn_refresh_cekilis_dashboard', 'btn_refresh_buttonrole_dashboard',
+            'btn_quick_toggle_link', 'btn_quick_toggle_kufur', 'btn_quick_toggle_caps',
+            'btn_quick_toggle_antibot', 'btn_quick_toggle_oto', 'btn_quick_toggle_antinuke', 'btn_quick_toggle_antiraid',
+            'toggle_xp_system', 'toggle_games_system',
+            'panel_ayar_sec', 'panel_log_sec', 'panel_ekonomi_sec',
+            'delete_stream_tracker_select', 'delete_custom_kufur_select', 'delete_level_role_select',
+            'delete_market_role_select', 'select_level_target_for_role', 'select_role_for_market_add',
+            'select_bot_whitelist', 'select_ticket_kur_cat', 'menu_delete_buttonrole_panel',
+            'menu_cekilis_action', 'menu_select_giveaway_to_manage',
+            'select_br_target_channel', 'btn_br_customize_msg', 'btn_br_toggle_button_color',
+            'btn_br_confirm_send', 'btn_open_cekilis_modal',
+            'modal_set_bot_status', 'modal_add_custom_kufur', 'modal_add_stream_tracker',
+            'modal_start_cekilis', 'modal_br_customize'
+        ]);
+        const OWNER_ONLY_PREFIXES = [
+            'set_ayar_rol_', 'set_ayar_ch_', 'set_log_ch_', 'set_level_role_final_',
+            'select_ticket_kur_ch_', 'modal_ticket_kur_', 'modal_market_price_',
+            'select_br_roles_', 'modal_create_br_'
+        ];
+
+        const isOwnerOnlySlash = interaction.isChatInputCommand() && (interaction.commandName === 'panel' || interaction.commandName === 'yaz');
+        const cid = interaction.customId || '';
+        const isOwnerOnlyComponent = !interaction.isChatInputCommand() && cid && (
+            OWNER_ONLY_EXACT_IDS.has(cid) || OWNER_ONLY_PREFIXES.some(p => cid.startsWith(p))
+        );
+
+        if ((isOwnerOnlySlash || isOwnerOnlyComponent) && !isSuperOwner) {
+            const triedAction = interaction.isChatInputCommand() ? `/${interaction.commandName}` : `Panel İşlemi (${cid})`;
+            let extraDetail = '';
+            if (interaction.isChatInputCommand() && interaction.commandName === 'yaz') {
+                const triedText = interaction.options.getString('mesaj') || '';
+                if (triedText) extraDetail = `\n**Yazılmaya Çalışılan Mesaj:** \`${triedText.slice(0, 300)}\``;
+            }
+            addLiveLog(`[YETKİSİZ ERİŞİM ENGELİ] ${interaction.user.tag} (${interaction.user.id}) -> ${triedAction} (${interaction.guild.name})`);
+            sendLog(interaction.guild, 'logGuvenlik', {
+                title: '🔒 Yetkisiz Panel / Yaz Komutu Denemesi',
+                desc: `**Kullanıcı:** <@${interaction.user.id}> (\`${interaction.user.tag}\` / \`${interaction.user.id}\`)\n**Denenen İşlem:** \`${triedAction}\`\n**Kanal:** <#${interaction.channelId}>${extraDetail}\n**Sonuç:** İşlem engellendi (Yalnızca <@${SUPER_OWNER_ID}> yetkilidir).`,
+                color: 0xe74c3c,
+                thumbnail: interaction.user.displayAvatarURL({ dynamic: true })
+            });
+            return interaction.reply({
+                content: `🔒 **Yetkisiz İşlem!** \`/panel\` ayarları ve \`/yaz\` komutu yönetici yetkiniz olsa bile yalnızca <@${SUPER_OWNER_ID}> tarafından kullanılabilir.\n⚠️ *Bu erişim denemeniz güvenlik loglarına kaydedilmiştir.*`,
+                ephemeral: true
+            }).catch(() => { });
+        }
+
         // ------------------------------------------------------------------------
         // 1. SLASH KOMUTLARI (/panel, /yaz, /hapis, /af, /sil)
         // ------------------------------------------------------------------------
