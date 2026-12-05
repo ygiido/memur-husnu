@@ -2804,6 +2804,115 @@ function buildMarketView(guild, guildDb, user) {
     return { embeds: [embed], components, ephemeral: true };
 }
 
+const MARTIANS_MARKET_SHOWCASE_CHANNEL_ID = '1578600275713859694';
+
+function buildPublicMarketShowcase(guild, guildDb) {
+    const marketRoles = guildDb.marketRoles || [];
+    const piyangoKatilimci = Object.keys(guildDb.piyango?.biletler || {}).length;
+    const piyangoHavuz = 500000 + (piyangoKatilimci * 100);
+
+    const selectOptions = [];
+    let marketListing = '';
+
+    if (marketRoles.length === 0) {
+        marketListing = '> ⚠️ *Şu anda markette satışta olan aktif bir rol bulunmuyor.*';
+    } else {
+        marketListing = marketRoles.map((item, idx) => {
+            const role = guild.roles.cache.get(item.roleId);
+            const rName = role ? role.name : 'Silinmiş Rol';
+            const durTag = formatDurationLabel(item.durationDays);
+            const isTemp = item.durationDays && item.durationDays > 0;
+            const durDisplay = isTemp ? `⏳ **${durTag}** *(Süre bitince otomatik kaldırılır)*` : '♾️ **Kalıcı (Ömür Boyu)**';
+
+            selectOptions.push({
+                label: `${isTemp ? `${durTag} ` : ''}${rName}`.slice(0, 100),
+                description: `${item.price.toLocaleString('tr-TR')} Papel — ${durTag}`,
+                value: item.roleId,
+                emoji: isTemp ? '⏳' : '👑'
+            });
+
+            return (
+                `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
+                `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
+                `> └ ⏱️ **Kullanım:** ${durDisplay}`
+            );
+        }).join('\n\n');
+    }
+
+    const embed = new EmbedBuilder()
+        .setAuthor({ name: `${guild.name} • Sunucu Papel Marketi`, iconURL: guild.iconURL({ dynamic: true }) || undefined })
+        .setTitle('🏪 MARTIANS Mağaza & Rol Vitrini')
+        .setColor(0x5865F2)
+        .setDescription(
+            `Sunucuda sohbet ederek, seste vakit geçirerek ve etkinliklere katılarak biriktirdiğin **Papel**'lerle aşağıdaki özel rollerden ve fırsatlardan yararlanabilirsin!\n\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+            `### 🎟️ 2027 Yılbaşı Özel Ürünü — Milli Piyango\n` +
+            `> 🎫 **Bilet Fiyatı:** \`100 Papel\` *(Kişi başı 1 bilet)*\n` +
+            `> 🏆 **Canlı İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*\n\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+            `### 🛍️ Satışta Olan Roller & Ayrıcalıklar\n\n` +
+            `${marketListing}\n\n` +
+            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+            `💡 **Nasıl Kullanılır?**\n` +
+            `• Aşağıdaki menüden almak istediğin rolü seç, bakiyen yeterliyse rol anında profiline tanımlanır.\n` +
+            `• **👤 Profilim** butonuna tıklayarak güncel Papel bakiyeni ve PNG profil kartını **sadece sana özel** görüntüleyebilirsin.`
+        )
+        .setThumbnail(guild.iconURL({ dynamic: true, size: 256 }) || undefined)
+        .setFooter({ text: 'Bu vitrin yeni ürün eklendiğinde otomatik güncellenir • Memur Hüsnü' })
+        .setTimestamp();
+
+    const components = [];
+    if (selectOptions.length > 0) {
+        components.push(new ActionRowBuilder().addComponents(
+            new StringSelectMenuBuilder()
+                .setCustomId('user_buy_market_role')
+                .setPlaceholder('🛒 Satın almak istediğin rolü seç...')
+                .addOptions(selectOptions.slice(0, 25))
+        ));
+    }
+
+    components.push(new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilim').setEmoji('👤').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('btn_public_market_buy_lottery').setLabel('Piyango Bileti Al (100 Papel)').setEmoji('🎟️').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Papel Kazanılır?').setEmoji('ℹ️').setStyle(ButtonStyle.Primary)
+    ));
+
+    return { embeds: [embed], components };
+}
+
+async function syncPublicMarketShowcase(guild, db) {
+    if (!guild || !db) return;
+    ensureGuildDB(db, guild.id);
+    if (guild.id === '1538928601951633599' && !db[guild.id].marketShowcaseChannelId) {
+        db[guild.id].marketShowcaseChannelId = MARTIANS_MARKET_SHOWCASE_CHANNEL_ID;
+    }
+    const chId = db[guild.id].marketShowcaseChannelId;
+    if (!chId) return;
+
+    const channel = guild.channels.cache.get(chId) || await guild.channels.fetch(chId).catch(() => null);
+    if (!channel || !channel.isTextBased()) return;
+
+    const payload = buildPublicMarketShowcase(guild, db[guild.id]);
+    const existingMsgId = db[guild.id].marketShowcaseMessageId;
+
+    if (existingMsgId) {
+        const existingMsg = await channel.messages.fetch(existingMsgId).catch(() => null);
+        if (existingMsg) {
+            await existingMsg.edit(payload).catch(() => { });
+            return;
+        }
+    }
+
+    try {
+        const sent = await channel.send(payload);
+        db[guild.id].marketShowcaseMessageId = sent.id;
+        saveDB(db);
+        addLiveLog(`🏪 [MARKET VİTRİNİ]: #${channel.name} kanalına sabit market mesajı gönderildi.`);
+    } catch (e) {
+        addLiveLog(`⚠️ [MARKET VİTRİN HATA]: ${e.message}`);
+    }
+}
+
 async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'genel', targetMember = null) {
     const memberObj = targetMember || guild.members.cache.get(targetUser.id) || null;
     const uData = (guildDb.users && guildDb.users[targetUser.id]) || {};
@@ -3472,6 +3581,9 @@ client.once('ready', async () => {
                     addLiveLog(`🧹 [DB TEMİZLİK]: MARTIANS sunucusunda artık bulunmayan ${removedCount} hayalet kullanıcı kaydı temizlendi.`);
                 } catch (e) { }
             }
+
+            // #market sabit vitrin mesajını gönder / güncel tut
+            await syncPublicMarketShowcase(guild, db).catch(() => { });
         }
 
         // Mevcut botları ve sunucu sahibini otomatik olarak beyaz listeye ekle
@@ -5672,6 +5784,7 @@ client.on('interactionCreate', async interaction => {
 
                     piyango.biletler[interaction.user.id] = ticketNo;
                     saveDB(db);
+                    syncPublicMarketShowcase(interaction.guild, db).catch(() => { });
 
                     const katilimciSayisi = Object.keys(piyango.biletler).length;
                     const totalHavuz = 500000 + (katilimciSayisi * 100);
@@ -6289,6 +6402,7 @@ client.on('interactionCreate', async interaction => {
                 if (db[guildId].marketRoles) {
                     db[guildId].marketRoles = db[guildId].marketRoles.filter(r => r.roleId !== targetRoleId);
                     saveDB(db);
+                    syncPublicMarketShowcase(interaction.guild, db).catch(() => { });
                 }
                 return interaction.update(buildEkonomiDashboard(db[guildId]));
             }
@@ -7494,6 +7608,48 @@ client.on('interactionCreate', async interaction => {
                 return interaction.reply(buildMarketView(interaction.guild, db[guildId], interaction.user)).catch(() => { });
             }
 
+            // Market vitrininden Piyango Bileti Satın Alma Butonu (Herkese açık vitrini bozmaz, kullanıcıya özel yanıt verir)
+            if (customId === 'btn_public_market_buy_lottery') {
+                ensureGuildDB(db, guildId);
+                if (!db[guildId].users[interaction.user.id]) {
+                    db[guildId].users[interaction.user.id] = { papel: 0 };
+                }
+                const uData = db[guildId].users[interaction.user.id];
+                const piyango = db[guildId].piyango;
+
+                if (piyango.biletler[interaction.user.id]) {
+                    return safeReply(interaction, {
+                        content: `🎟️ Zaten bir biletiniz var! Bilet Numaranız: **#${piyango.biletler[interaction.user.id]}**\n*(Kişi başı en fazla 1 bilet satın alınabilir.)*`,
+                        ephemeral: true
+                    });
+                }
+
+                if ((uData.papel || 0) < 100) {
+                    return safeReply(interaction, {
+                        content: `❌ Piyango bileti **100 Papel** değerindedir. Mevcut bakiyeniz: \`${(uData.papel || 0)} Papel\`.\n💡 *Sohbet ederek veya seste kalarak Papel kazanabilirsiniz!*`,
+                        ephemeral: true
+                    });
+                }
+
+                uData.papel -= 100;
+                let ticketNo;
+                do {
+                    ticketNo = String(Math.floor(100000 + Math.random() * 900000));
+                } while (Object.values(piyango.biletler).includes(ticketNo));
+
+                piyango.biletler[interaction.user.id] = ticketNo;
+                saveDB(db);
+
+                const piyangoKatilimci = Object.keys(piyango.biletler).length;
+                const piyangoHavuz = 500000 + (piyangoKatilimci * 100);
+                syncPublicMarketShowcase(interaction.guild, db).catch(() => { });
+
+                return safeReply(interaction, {
+                    content: `🎉 **Tebrikler!** \`100 Papel\` karşılığında **#${ticketNo}** numaralı 2027 Yılbaşı Piyango Biletiniz başarıyla alındı!\n🏆 **Güncel İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)* — Bol şanslar! 🍀`,
+                    ephemeral: true
+                });
+            }
+
             // Market üzerinden Piyango Bileti Satın Alma Butonu
             if (customId === 'btn_market_buy_lottery') {
                 ensureGuildDB(db, guildId);
@@ -7525,6 +7681,7 @@ client.on('interactionCreate', async interaction => {
 
                 piyango.biletler[interaction.user.id] = ticketNo;
                 saveDB(db);
+                syncPublicMarketShowcase(interaction.guild, db).catch(() => { });
 
                 // Market görünümünü güncelle ve ephemeral yanıt ver
                 const piyangoKatilimci = Object.keys(piyango.biletler).length;
@@ -8520,6 +8677,7 @@ client.on('interactionCreate', async interaction => {
                     db[guildId].marketRoles.push({ roleId, price, durationDays });
                 }
                 saveDB(db);
+                syncPublicMarketShowcase(interaction.guild, db).catch(() => { });
 
                 const durLabel = formatDurationLabel(durationDays);
                 return interaction.reply({ content: `✅ <@&${roleId}> rolü **${price.toLocaleString('tr-TR')} Papel** fiyatıyla ve **${durLabel}** süresiyle markete başarıyla eklendi!`, ephemeral: true });
