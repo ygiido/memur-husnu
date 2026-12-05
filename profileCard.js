@@ -241,55 +241,26 @@ async function renderProfileCardPNG(data) {
     ctx.fillText(lvText, avX, lvY + 16);
     ctx.textAlign = 'left';
 
-    // 7. İsim, Kullanıcı Adı, Rozetler ve Biyografi
+    // 7. İsim, Kullanıcı Adı ve Biyografi (Rozetsiz temiz hizalama)
     const infoX = 192;
     const maxNameWidth = 540;
-    ctx.font = '700 30px Poppins';
+    ctx.font = '700 32px Poppins';
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText(truncateText(ctx, displayName, maxNameWidth), infoX, 74);
+    ctx.fillText(truncateText(ctx, displayName, maxNameWidth), infoX, 88);
 
     ctx.font = '500 15px Poppins';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText(`@${username}`, infoX, 98);
-
-    // Rozet hapları (Glass Pills)
-    let bx = infoX;
-    const by = 112;
-    const badgePalette = {
-        'LİDER': { bg: 'rgba(250, 204, 21, 0.16)', border: 'rgba(250, 204, 21, 0.55)', text: '#fde047' },
-        'TOP 3': { bg: 'rgba(251, 146, 60, 0.16)', border: 'rgba(251, 146, 60, 0.55)', text: '#fdba74' },
-        'BOOSTER': { bg: 'rgba(244, 114, 182, 0.16)', border: 'rgba(244, 114, 182, 0.55)', text: '#f9a8d4' },
-        'SOHBETÇİ': { bg: 'rgba(56, 189, 248, 0.16)', border: 'rgba(56, 189, 248, 0.50)', text: '#7dd3fc' },
-        'ŞANSLI': { bg: 'rgba(52, 211, 153, 0.16)', border: 'rgba(52, 211, 153, 0.50)', text: '#6ee7b7' },
-        'DAVETÇİ': { bg: 'rgba(167, 139, 250, 0.16)', border: 'rgba(167, 139, 250, 0.50)', text: '#c4b5fd' },
-        '2027 KIŞ': { bg: 'rgba(125, 211, 252, 0.16)', border: 'rgba(125, 211, 252, 0.50)', text: '#bae6fd' }
-    };
-
-    ctx.font = '700 10.5px Poppins';
-    for (const bName of badges.slice(0, 5)) {
-        const pal = badgePalette[bName] || { bg: 'rgba(148,163,184,0.16)', border: 'rgba(148,163,184,0.45)', text: '#e2e8f0' };
-        const bw = ctx.measureText(bName).width + 20;
-        if (bx + bw > 735) break;
-        drawRoundedRect(ctx, bx, by, bw, 22, 11);
-        ctx.fillStyle = pal.bg;
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = pal.border;
-        ctx.stroke();
-        ctx.fillStyle = pal.text;
-        ctx.fillText(bName, bx + 10, by + 14.5);
-        bx += bw + 8;
-    }
+    ctx.fillText(`@${username}`, infoX, 114);
 
     // Biyografi satırı
     if (bio) {
-        ctx.font = '500 13.5px Poppins';
+        ctx.font = '500 14px Poppins';
         ctx.fillStyle = '#cbd5e1';
-        ctx.fillText(truncateText(ctx, `"${bio}"`, 545), infoX, 160);
+        ctx.fillText(truncateText(ctx, `"${bio}"`, 545), infoX, 146);
     } else {
-        ctx.font = '500 13px Poppins';
+        ctx.font = '500 13.5px Poppins';
         ctx.fillStyle = '#64748b';
-        ctx.fillText(`${guildName} Topluluk Üyesi`, infoX, 160);
+        ctx.fillText(`${guildName} Topluluk Üyesi`, infoX, 146);
     }
 
     // 8. Sağ Üst Sıralama Kutusu (Rank Pill)

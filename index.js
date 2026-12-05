@@ -2830,16 +2830,6 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
     const rankIndex = allUsers.findIndex(([uid]) => uid === targetUser.id);
     const rankPos = isOptedOut ? null : (rankIndex !== -1 ? rankIndex + 1 : (allUsers.length > 0 ? allUsers.length + 1 : 1));
 
-    // Otomatik kazanılan rozetler
-    const badges = [];
-    if (rankPos === 1) badges.push('LİDER');
-    else if (rankPos === 2 || rankPos === 3) badges.push('TOP 3');
-    if (memberObj && memberObj.premiumSince) badges.push('BOOSTER');
-    if (msgCount >= 200) badges.push('SOHBETÇİ');
-    if (cekilisWins >= 1) badges.push('ŞANSLI');
-    if (totalInvites >= 5) badges.push('DAVETÇİ');
-    if (Array.isArray(guildDb.etkinlikRolSahipleri) && guildDb.etkinlikRolSahipleri.includes(targetUser.id)) badges.push('2027 KIŞ');
-
     // Dinamik vurgu rengi (Hex)
     const levelHexes = ['#38bdf8', '#3b82f6', '#10b981', '#a855f7', '#f59e0b', '#ef4444', '#facc15', '#06b6d4'];
     let accentHex = levelHexes[level] || '#38bdf8';
@@ -2895,7 +2885,6 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
         sicilli: Boolean(uData.sicilli),
         piyangoBilet,
         bio: userBio,
-        badges,
         guildName: guild.name,
         activeTab
     });
