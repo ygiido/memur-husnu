@@ -113,6 +113,18 @@ function getMemberMarketMultipliers(member, guildDb) {
     return { xpMult, papelMult };
 }
 
+function formatVoiceDuration(totalSeconds) {
+    const secs = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    if (secs === 0) return '0 dk';
+    if (secs < 60) return '< 1 dk';
+    const totalMins = Math.floor(secs / 60);
+    const hours = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    if (hours > 0 && mins > 0) return `${hours.toLocaleString('tr-TR')} sa ${mins} dk`;
+    if (hours > 0) return `${hours.toLocaleString('tr-TR')} sa`;
+    return `${mins} dk`;
+}
+
 module.exports = {
     BOT_VERSION,
     SUPER_OWNER_ID,
@@ -124,6 +136,7 @@ module.exports = {
     makeProgressBar,
     formatDurationLabel,
     formatDurationRemaining,
+    formatVoiceDuration,
     parseMarketBonusInput,
     formatMarketBonusLabel,
     getMemberMarketMultipliers

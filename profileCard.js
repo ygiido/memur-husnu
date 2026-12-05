@@ -95,6 +95,7 @@ async function renderProfileCardPNG(data) {
         papel = 0,
         spentPapel = 0,
         msgCount = 0,
+        voiceSeconds = 0,
         totalInvites = 0,
         cekilisWins = 0,
         cekilisPapel = 0,
@@ -346,6 +347,19 @@ async function renderProfileCardPNG(data) {
     ctx.fillText(tabLabel, rankBoxX + rankBoxW / 2, 144);
     ctx.textAlign = 'left';
 
+    const formatVoiceShort = (secs) => {
+        const s = Math.max(0, Math.floor(Number(secs) || 0));
+        if (s === 0) return '0 dk';
+        if (s < 60) return '< 1 dk';
+        const totalMins = Math.floor(s / 60);
+        const h = Math.floor(totalMins / 60);
+        const m = totalMins % 60;
+        if (h > 0 && m > 0) return `${h.toLocaleString('tr-TR')} sa ${m} dk`;
+        if (h > 0) return `${h.toLocaleString('tr-TR')} sa`;
+        return `${m} dk`;
+    };
+    const voiceStr = formatVoiceShort(voiceSeconds);
+
     // 9. Sekmeye Göre Ana İçerik Alanı (y = 186 .. 408)
     if (activeTab === 'genel') {
         // 3'lü cam istatistik kartı
@@ -368,7 +382,7 @@ async function renderProfileCardPNG(data) {
             accent: '#a855f7',
             label: 'AKTİVİTE ÖZETİ',
             value: `${msgCount.toLocaleString('tr-TR')} Mesaj`,
-            subtext: `${totalInvites} Davet  •  ${cekilisWins} Çekiliş`
+            subtext: `Ses: ${voiceStr}  •  ${totalInvites} Davet`
         });
 
         // Alt Tam Genişlik Parlayan XP İlerleme Çubuğu Paneli
@@ -443,16 +457,16 @@ async function renderProfileCardPNG(data) {
         drawStatCard(ctx, {
             x: 44, y: 186, w: 424, h: 96,
             accent: '#38bdf8',
-            label: 'TOPLAM MESAJ',
+            label: 'MESAJ & DAVET',
             value: `${msgCount.toLocaleString('tr-TR')} Mesaj`,
-            subtext: 'Sohbet kanallarında gönderilen toplam mesaj'
+            subtext: `Sunucuya kazandırılan toplam davet: ${totalInvites.toLocaleString('tr-TR')} üye`
         });
         drawStatCard(ctx, {
             x: 492, y: 186, w: 424, h: 96,
-            accent: '#facc15',
-            label: 'TOPLAM DAVET',
-            value: `${totalInvites.toLocaleString('tr-TR')} Davet`,
-            subtext: 'Sunucuya kazandırılan üye sayısı'
+            accent: '#06b6d4',
+            label: 'TOPLAM SES SÜRESİ',
+            value: voiceStr,
+            subtext: 'Ses kanallarında geçirilen toplam aktif süre'
         });
         drawStatCard(ctx, {
             x: 44, y: 300, w: 424, h: 96,
