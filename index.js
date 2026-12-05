@@ -2803,120 +2803,169 @@ function buildMarketView(guild, guildDb, user) {
     return { embeds: [embed], components, ephemeral: true };
 }
 
-function buildUserProfileCard(targetUser, guild, guildDb) {
+function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'genel', targetMember = null) {
+    const memberObj = targetMember || guild.members.cache.get(targetUser.id) || null;
     const uData = (guildDb.users && guildDb.users[targetUser.id]) || {};
     const xp = uData.xp || 0;
     const papel = uData.papel || 0;
     const spentPapel = uData.spentPapel || 0;
+    const msgCount = uData.msgCount || 0;
     const cekilisWins = uData.cekilisWins || 0;
     const cekilisPapel = uData.cekilisPapel || 0;
     const cekilisXp = uData.cekilisXp || 0;
+    const totalInvites = uData.totalInvites || 0;
+    const userBio = (uData.bio || '').trim();
     const isOptedOut = Boolean(uData.xpDisabled);
     const level = calculateLevel(xp);
     const nextLvl = getNextLevelInfo(xp);
-    const currentTitle = XP_LEVELS.find(l => l.level === level)?.title || 'Gezgin';
+    const rawTitle = XP_LEVELS.find(l => l.level === level)?.title || 'Gezgin';
+    const shortTitle = rawTitle.replace(/\s*\(.*?\)\s*/g, '').trim();
     const currentRoleId = guildDb.levelRoles?.[String(level)];
 
-    // Sunucu sıralaması hesabı (sistemden çıkanlar sıralamaya dahil edilmez)
+    // Sunucu sıralaması
     const allUsers = Object.entries(guildDb.users || {})
         .filter(([_, u]) => (u.xp || 0) > 0 && !u.xpDisabled)
         .sort((a, b) => (b[1].xp || 0) - (a[1].xp || 0));
     const rankIndex = allUsers.findIndex(([uid]) => uid === targetUser.id);
-    const rankPos = isOptedOut ? 'Devre Dışı' : (rankIndex !== -1 ? rankIndex + 1 : (allUsers.length > 0 ? allUsers.length + 1 : 1));
+    const rankPos = isOptedOut ? null : (rankIndex !== -1 ? rankIndex + 1 : (allUsers.length > 0 ? allUsers.length + 1 : 1));
 
-    // Sıralama rozeti (Top 3 için taç/madalya)
-    let rankBadge = '🎖️';
-    if (rankPos === 1) rankBadge = '👑 #1 (Sunucu Lideri)';
-    else if (rankPos === 2) rankBadge = '🥈 #2 (İkinci)';
-    else if (rankPos === 3) rankBadge = '🥉 #3 (Üçüncü)';
+    let rankBadge = '⛔ Kapalı';
+    if (rankPos === 1) rankBadge = '👑 #1';
+    else if (rankPos === 2) rankBadge = '🥈 #2';
+    else if (rankPos === 3) rankBadge = '🥉 #3';
     else if (typeof rankPos === 'number') rankBadge = `#${rankPos.toLocaleString('tr-TR')}`;
-    else rankBadge = '⛔ Devre Dışı';
 
-    // İlerleme ve hedef
-    let targetText = '';
-    let barDisplay = '';
+    // Otomatik kazanılan profil rozetleri
+    const badges = [];
+    if (rankPos === 1) badges.push('`👑 Lider`');
+    else if (rankPos === 2 || rankPos === 3) badges.push('`🏆 Top 3`');
+    if (memberObj && memberObj.premiumSince) badges.push('`💎 Booster`');
+    if (msgCount >= 200) badges.push('`💬 Sohbetçi`');
+    if (cekilisWins >= 1) badges.push('`🍀 Şanslı`');
+    if (totalInvites >= 5) badges.push('`📨 Davetçi`');
+    if (Array.isArray(guildDb.etkinlikRolSahipleri) && guildDb.etkinlikRolSahipleri.includes(targetUser.id)) badges.push('`❄️ 2027 Kış`');
 
+    // Modern XP çubuğu
+    const makeSleekBar = (cur, tot, len = 12) => {
+        const ratio = Math.max(0, Math.min(1, tot > 0 ? cur / tot : 1));
+        const filled = Math.round(ratio * len);
+        return '▰'.repeat(filled) + '▱'.repeat(len - filled);
+    };
+
+    let xpFieldValue = '';
     if (isOptedOut) {
-        targetText = '⏸️ *Seviye sistemi devre dışı bırakıldı. Katılmak için aşağıdaki butonu kullanabilirsiniz.*';
-        barDisplay = '`░░░░░░░░░░░░` *(Sistem Donduruldu)*';
+        xpFieldValue = '`▱▱▱▱▱▱▱▱▱▱▱▱` **Donduruldu**\n*Seviye sistemi kapalı. Aşağıdaki butondan tekrar açabilirsin.*';
     } else if (nextLvl) {
         const prevXp = level > 0 ? XP_LEVELS.find(l => l.level === level)?.xp || 0 : 0;
         const curInLvl = xp - prevXp;
         const reqInLvl = nextLvl.xp - prevXp;
         const remXp = (nextLvl.xp - xp).toLocaleString('tr-TR');
         const targetRoleId = guildDb.levelRoles?.[String(nextLvl.level)];
-        const roleMention = targetRoleId ? `<@&${targetRoleId}>` : `**${nextLvl.title}**`;
-        const percentage = Math.min(100, Math.floor((curInLvl / reqInLvl) * 100));
-
-        barDisplay = `${makeProgressBar(curInLvl, reqInLvl, 12)} **%${percentage}**\n> 📈 **XP:** \`${xp.toLocaleString('tr-TR')}\` / \`${nextLvl.xp.toLocaleString('tr-TR')}\``;
-        targetText = `🎯 **Hedef:** ${roleMention} rolüne ulaşmak için **${remXp} XP** kaldı!`;
+        const nextName = targetRoleId ? `<@&${targetRoleId}>` : `**${nextLvl.title.replace(/\s*\(.*?\)\s*/g, '').trim()}**`;
+        const pct = Math.min(100, Math.floor((curInLvl / reqInLvl) * 100));
+        xpFieldValue = `\`${makeSleekBar(curInLvl, reqInLvl, 12)}\` **%${pct}**\n\`${xp.toLocaleString('tr-TR')}\` / \`${nextLvl.xp.toLocaleString('tr-TR')} XP\` • Sonraki: ${nextName} *(**${remXp} XP** kaldı)*`;
     } else {
-        barDisplay = '`████████████` **%100 (Maksimum Seviye)**';
-        targetText = '🏆 **Tebrikler! Sunucudaki en yüksek seviyeye ve unvana ulaştınız.**';
+        xpFieldValue = '`▰▰▰▰▰▰▰▰▰▰▰▰` **%100 • MAKSİMUM**\n🏆 *Sunucudaki en yüksek rütbeye ulaştın!*';
     }
 
     // Aktif süreli roller
     const now = Date.now();
     const userTempRoles = (guildDb.tempUserRoles || []).filter(tr => tr.userId === targetUser.id && tr.expiresAt > now);
-    let tempRolesText = '';
-    if (userTempRoles.length > 0) {
-        tempRolesText = userTempRoles.map(tr => `> • <@&${tr.roleId}> ➔ **Kalan:** \`${formatDurationRemaining(tr.expiresAt - now)}\``).join('\n');
-    }
+    const tempRolesText = userTempRoles.length > 0
+        ? userTempRoles.map(tr => `• <@&${tr.roleId}> — \`${formatDurationRemaining(tr.expiresAt - now)}\` kaldı`).join('\n')
+        : '';
 
-    // Seviyeye göre dinamik parıldayan renkler
-    const levelColors = [0x95a5a6, 0x3498db, 0x2ecc71, 0x9b59b6, 0xe67e22, 0xe74c3c, 0xf1c40f, 0x00ffff];
-    const embedColor = isOptedOut ? 0xed4245 : (levelColors[level] || 0x5865f2);
+    // Dinamik renk (Önce kullanıcının profil/rol rengi, yoksa seviye rengi)
+    const levelColors = [0x5865f2, 0x3b82f6, 0x10b981, 0xa855f7, 0xf59e0b, 0xef4444, 0xfacc15, 0x06b6d4];
+    const memberAccent = (memberObj && memberObj.displayColor && memberObj.displayColor !== 0) ? memberObj.displayColor : null;
+    const userAccent = targetUser.accentColor || null;
+    const embedColor = isOptedOut ? 0xed4245 : (userAccent || memberAccent || levelColors[level] || 0x5865f2);
 
-    let statusWarning = '';
-    if (isOptedOut) {
-        statusWarning = `\n> ⛔ **BİLGİ:** Seviye sistemi devre dışı. Seviye rolleriniz geri alındı ve XP kazanımı donduruldu. Aşağıdaki butondan dilediğiniz zaman tekrar katılarak hak ettiğiniz tüm rolleri anında geri alabilirsiniz.\n`;
-    }
+    const roleDisplay = currentRoleId ? `<@&${currentRoleId}>` : `\`${shortTitle}\``;
+    const displayName = memberObj ? memberObj.displayName : targetUser.displayName;
+    const avatarUrl = (memberObj && memberObj.displayAvatarURL)
+        ? memberObj.displayAvatarURL({ dynamic: true, size: 256 })
+        : targetUser.displayAvatarURL({ dynamic: true, size: 256 });
+    const bannerUrl = typeof targetUser.bannerURL === 'function' ? targetUser.bannerURL({ size: 1024 }) : null;
 
-    const roleDisplay = currentRoleId ? `<@&${currentRoleId}>` : `\`${currentTitle}\``;
+    // Üst kısım (Sade, sıcak, mekanik olmayan giriş)
+    let headerDesc = `### ${displayName}\n`;
+    if (badges.length > 0) headerDesc += `${badges.join(' ')}\n`;
+    if (userBio) headerDesc += `\n> *${userBio}*`;
+    if (isOptedOut) headerDesc += `\n\n> ⛔ *Seviye kazanımı şu an devre dışı.*`;
 
     const embed = new EmbedBuilder()
-        .setAuthor({
-            name: `${targetUser.username} — Resmi Üye Profili`,
-            iconURL: targetUser.displayAvatarURL({ dynamic: true })
-        })
+        .setAuthor({ name: `@${targetUser.username}`, iconURL: avatarUrl })
         .setColor(embedColor)
-        .setDescription(
-            `### 🌟 ${targetUser.displayName} Profili\n` +
-            `*MARTIANS #Yükseliş topluluğundaki seviye ilerlemen, papel cüzdanın ve başarımların.*\n` +
-            statusWarning + '\n' +
-            `**🎖️ RÜTBE & UNVAN BİLGİLERİ**\n` +
-            `> 🔰 **Mevcut Seviye:** \`Seviye ${level}\` — **${currentTitle}**\n` +
-            `> 🏷️ **Kazanılan Rol:** ${roleDisplay}\n` +
-            `> 🏆 **Sunucu Sıralaması:** \`${rankBadge}\`\n\n` +
-            `**📊 SEVİYE & TECRÜBE İLERLEMESİ**\n` +
-            `> ${barDisplay}\n` +
-            `> ${targetText}\n\n` +
-            `**💰 PAPEL CÜZDANI & EKONOMİ**\n` +
-            `> 💵 **Mevcut Bakiye:** **${papel.toLocaleString('tr-TR')} Papel**\n` +
-            `> 💸 **Toplam Harcanan:** \`${spentPapel.toLocaleString('tr-TR')} Papel\`\n\n` +
-            `**🎉 ÇEKİLİŞ BAŞARILARI**\n` +
-            `> 🏆 **Kazanılan Çekiliş:** \`${cekilisWins.toLocaleString('tr-TR')} Adet\`\n` +
-            `> 💰 **Kazanılan Papel:** \`${cekilisPapel.toLocaleString('tr-TR')} Papel\`\n` +
-            `> ⚡ **Kazanılan XP:** \`${cekilisXp.toLocaleString('tr-TR')} XP\`\n` +
-            (tempRolesText ? `\n**⏳ AKTİF SÜRELİ ROLLERİNİZ**\n${tempRolesText}\n` : '')
-        )
-        .setThumbnail(targetUser.displayAvatarURL({ dynamic: true, size: 256 }))
+        .setDescription(headerDesc)
+        .setThumbnail(avatarUrl)
         .setFooter({
-            text: `MARTIANS Ekonomi & Seviye Sistemi • ${targetUser.id}`,
+            text: `${guild.name} • ${activeTab === 'genel' ? 'Genel Bakış' : (activeTab === 'istatistik' ? 'İstatistikler' : 'Çekiliş & Ödüller')}`,
             iconURL: guild.iconURL({ dynamic: true }) || undefined
         })
         .setTimestamp();
 
-    const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`btn_profile_refresh_${targetUser.id}`).setLabel('Yenile').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Markete Git').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Çalışır?').setStyle(ButtonStyle.Secondary),
-        isOptedOut
-            ? new ButtonBuilder().setCustomId('btn_toggle_user_xp').setLabel('Sisteme Katıl').setStyle(ButtonStyle.Success)
-            : new ButtonBuilder().setCustomId('btn_toggle_user_xp').setLabel('Devre Dışı Bırak').setStyle(ButtonStyle.Danger)
+    if (bannerUrl) embed.setImage(bannerUrl);
+
+    if (activeTab === 'genel') {
+        embed.addFields(
+            { name: '✨ Seviye', value: `**Lv. ${level}** • ${shortTitle}\n${roleDisplay}`, inline: true },
+            { name: '🏆 Sıralama', value: `**${rankBadge}**\n*${allUsers.length} üye arasında*`, inline: true },
+            { name: '💵 Cüzdan', value: `**${papel.toLocaleString('tr-TR')}** Papel\n*Harcanan: ${spentPapel.toLocaleString('tr-TR')}*`, inline: true },
+            { name: '⚡ İlerleme', value: xpFieldValue, inline: false }
+        );
+        if (tempRolesText) {
+            embed.addFields({ name: '⏳ Süreli Roller', value: tempRolesText, inline: false });
+        }
+    } else if (activeTab === 'istatistik') {
+        const joinedSec = (memberObj && memberObj.joinedTimestamp)
+            ? Math.floor(memberObj.joinedTimestamp / 1000)
+            : (uData.lastJoin ? Math.floor(uData.lastJoin / 1000) : null);
+        const createdSec = targetUser.createdTimestamp ? Math.floor(targetUser.createdTimestamp / 1000) : null;
+        const ks = uData.kartopuStats || { atilan: 0, isabet: 0, vuruldu: 0 };
+
+        embed.addFields(
+            { name: '💬 Mesaj', value: `**${msgCount.toLocaleString('tr-TR')}** mesaj`, inline: true },
+            { name: '📨 Davet', value: `**${totalInvites.toLocaleString('tr-TR')}** davet`, inline: true },
+            { name: '❄️ Kartopu', value: `**${ks.atilan || 0}** atış • **${ks.isabet || 0}** isabet`, inline: true },
+            { name: '📅 Katılım', value: joinedSec ? `<t:${joinedSec}:D>\n*<t:${joinedSec}:R>*` : '*Bilinmiyor*', inline: true },
+            { name: '🗓️ Hesap', value: createdSec ? `<t:${createdSec}:D>\n*<t:${createdSec}:R>*` : '*Bilinmiyor*', inline: true },
+            { name: '🛡️ Sicil', value: uData.sicilli ? '⚠️ **Sicilli**' : '✅ **Temiz**', inline: true }
+        );
+    } else if (activeTab === 'cekilis') {
+        const piyangoBilet = guildDb.piyango?.biletler?.[targetUser.id];
+        const biletText = piyangoBilet
+            ? `🎟️ Biletin hazır: **#${typeof piyangoBilet === 'object' ? piyangoBilet.no : piyangoBilet}**`
+            : `Henüz bilet alınmadı • \`/piyango islem:al\``;
+
+        embed.addFields(
+            { name: '🏆 Galibiyet', value: `**${cekilisWins.toLocaleString('tr-TR')}** çekiliş`, inline: true },
+            { name: '💰 Çekiliş Papeli', value: `**${cekilisPapel.toLocaleString('tr-TR')}** Papel`, inline: true },
+            { name: '⚡ Çekiliş XP', value: `**${cekilisXp.toLocaleString('tr-TR')}** XP`, inline: true },
+            { name: '🎟️ 2027 Yılbaşı Piyangosu', value: biletText, inline: false }
+        );
+        if (tempRolesText) {
+            embed.addFields({ name: '⏳ Süreli Roller', value: tempRolesText, inline: false });
+        }
+    }
+
+    const tabRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`btn_prof_tab_genel_${targetUser.id}`).setLabel('Genel').setEmoji('👤').setStyle(activeTab === 'genel' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'genel'),
+        new ButtonBuilder().setCustomId(`btn_prof_tab_istatistik_${targetUser.id}`).setLabel('İstatistikler').setEmoji('📊').setStyle(activeTab === 'istatistik' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'istatistik'),
+        new ButtonBuilder().setCustomId(`btn_prof_tab_cekilis_${targetUser.id}`).setLabel('Çekilişler').setEmoji('🎉').setStyle(activeTab === 'cekilis' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'cekilis'),
+        new ButtonBuilder().setCustomId(`btn_profile_refresh_${targetUser.id}_${activeTab}`).setEmoji('🔄').setStyle(ButtonStyle.Secondary)
     );
 
-    return { embeds: [embed], components: [row], ephemeral: true };
+    const actionRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Market').setEmoji('🏪').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`btn_prof_bio_${targetUser.id}`).setLabel('Biyografi').setEmoji('✏️').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Bilgi').setEmoji('ℹ️').setStyle(ButtonStyle.Secondary),
+        isOptedOut
+            ? new ButtonBuilder().setCustomId('btn_toggle_user_xp').setLabel('XP Aç').setStyle(ButtonStyle.Success)
+            : new ButtonBuilder().setCustomId('btn_toggle_user_xp').setLabel('XP Kapat').setStyle(ButtonStyle.Danger)
+    );
+
+    return { embeds: [embed], components: [tabRow, actionRow], ephemeral: true };
 }
 
 function buildLeaderboardView(guild, guildDb, type = 'xp', targetUserId = null) {
@@ -4777,9 +4826,13 @@ client.on('interactionCreate', async interaction => {
             // XP & PAPEL (EKONOMİ) KOMUTLARI (KİŞİYE ÖZEL / EPHEMERAL)
             // ----------------------------------------------------------------
             if (commandName === 'rank' || commandName === 'profil') {
-                const targetUser = interaction.options.getUser('kullanici') || interaction.user;
+                const rawTarget = interaction.options.getUser('kullanici') || interaction.user;
+                const [targetUser, targetMember] = await Promise.all([
+                    rawTarget.fetch(true).catch(() => rawTarget),
+                    interaction.guild.members.fetch(rawTarget.id).catch(() => interaction.guild.members.cache.get(rawTarget.id) || null)
+                ]);
                 ensureGuildDB(db, guildId);
-                return interaction.editReply(buildUserProfileCard(targetUser, interaction.guild, db[guildId]));
+                return interaction.editReply(buildUserProfileCard(targetUser, interaction.guild, db[guildId], 'genel', targetMember));
             }
 
             if (commandName === 'siralama' || commandName === 'top') {
@@ -7596,14 +7649,50 @@ client.on('interactionCreate', async interaction => {
                 }
             }
 
+            if (customId.startsWith('btn_prof_tab_')) {
+                ensureGuildDB(db, guildId);
+                const rest = customId.replace('btn_prof_tab_', '');
+                const sepIdx = rest.indexOf('_');
+                const tabName = sepIdx !== -1 ? rest.slice(0, sepIdx) : 'genel';
+                const targetUid = sepIdx !== -1 ? rest.slice(sepIdx + 1) : interaction.user.id;
+                const rawUser = client.users.cache.get(targetUid) || await client.users.fetch(targetUid).catch(() => interaction.user);
+                const targetUser = await rawUser.fetch(true).catch(() => rawUser);
+                const targetMember = interaction.guild.members.cache.get(targetUser.id) || await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+                return interaction.update(buildUserProfileCard(targetUser, interaction.guild, db[guildId], tabName, targetMember)).catch(() => { });
+            }
+
+            if (customId.startsWith('btn_prof_bio_')) {
+                const targetUid = customId.replace('btn_prof_bio_', '');
+                if (interaction.user.id !== targetUid) {
+                    return interaction.reply({ content: '✏️ Sadece kendi profil biyografini düzenleyebilirsin!', ephemeral: true }).catch(() => { });
+                }
+                ensureGuildDB(db, guildId);
+                const curBio = db[guildId].users?.[interaction.user.id]?.bio || '';
+                const modal = new ModalBuilder()
+                    .setCustomId('modal_prof_bio')
+                    .setTitle('✏️ Profil Biyografini Düzenle');
+                const bioInput = new TextInputBuilder()
+                    .setCustomId('prof_bio_input')
+                    .setLabel('Kısa Söz veya Biyografi (Boş = Kaldırır)')
+                    .setPlaceholder('Örn: Mars yolcusu 🪐 • Gece oyuncusu')
+                    .setStyle(TextInputStyle.Short)
+                    .setRequired(false)
+                    .setMaxLength(120);
+                if (curBio) bioInput.setValue(curBio);
+                modal.addComponents(new ActionRowBuilder().addComponents(bioInput));
+                return interaction.showModal(modal).catch(() => { });
+            }
+
             if (customId.startsWith('btn_profile_refresh_')) {
                 ensureGuildDB(db, guildId);
-                const targetUid = customId.replace('btn_profile_refresh_', '');
-                let targetUser = interaction.user;
-                if (targetUid !== interaction.user.id) {
-                    targetUser = client.users.cache.get(targetUid) || interaction.user;
-                }
-                return interaction.update(buildUserProfileCard(targetUser, interaction.guild, db[guildId])).catch(() => { });
+                const rest = customId.replace('btn_profile_refresh_', '');
+                const parts = rest.split('_');
+                const targetUid = parts[0] || interaction.user.id;
+                const activeTab = parts[1] || 'genel';
+                const rawUser = client.users.cache.get(targetUid) || await client.users.fetch(targetUid).catch(() => interaction.user);
+                const targetUser = await rawUser.fetch(true).catch(() => rawUser);
+                const targetMember = interaction.guild.members.cache.get(targetUser.id) || await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+                return interaction.update(buildUserProfileCard(targetUser, interaction.guild, db[guildId], activeTab, targetMember)).catch(() => { });
             }
 
             // --- LİDERLİK TABLOSU (SIRALAMA) BUTONLARI ---
@@ -8416,6 +8505,24 @@ client.on('interactionCreate', async interaction => {
                     return interaction.editReply({ content: `✅ Öneriniz başarıyla <#${targetChannel.id}> kanalına gönderildi! Katkınız için teşekkürler. 💡` });
                 } catch (err) {
                     return interaction.editReply({ content: `❌ Öneri gönderilirken bir hata oluştu: ${err.message}` });
+                }
+            }
+
+            if (interaction.customId === 'modal_prof_bio') {
+                await interaction.deferReply({ ephemeral: true }).catch(() => { });
+                ensureGuildDB(db, guildId);
+                if (!db[guildId].users[interaction.user.id]) {
+                    db[guildId].users[interaction.user.id] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0 };
+                }
+                const newBio = (interaction.fields.getTextInputValue('prof_bio_input') || '').trim();
+                if (newBio.length > 0) {
+                    db[guildId].users[interaction.user.id].bio = newBio;
+                    saveDB(db);
+                    return interaction.editReply({ content: `✅ Profil biyografin güncellendi:\n> *${newBio}*\n*(Profilindeki 🔄 butonuna basarak anında görebilirsin.)*` });
+                } else {
+                    delete db[guildId].users[interaction.user.id].bio;
+                    saveDB(db);
+                    return interaction.editReply({ content: '✅ Profil biyografin temizlendi.' });
                 }
             }
 
