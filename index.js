@@ -3454,6 +3454,24 @@ client.once('ready', async () => {
                 yUser.xp50kGeriAlindi2026 = true;
                 dbUpdated = true;
             }
+
+            // Tek seferlik Martians hayalet / sunucudan ayrılmış kullanıcı kayıt temizliği
+            if (!db[guild.id].ghostUsersCleanedDec2026) {
+                try {
+                    const liveMembers = await guild.members.fetch();
+                    const liveIds = new Set(liveMembers.keys());
+                    let removedCount = 0;
+                    for (const uid of Object.keys(db[guild.id].users)) {
+                        if (!liveIds.has(uid)) {
+                            delete db[guild.id].users[uid];
+                            removedCount++;
+                        }
+                    }
+                    db[guild.id].ghostUsersCleanedDec2026 = true;
+                    dbUpdated = true;
+                    addLiveLog(`🧹 [DB TEMİZLİK]: MARTIANS sunucusunda artık bulunmayan ${removedCount} hayalet kullanıcı kaydı temizlendi.`);
+                } catch (e) { }
+            }
         }
 
         // Mevcut botları ve sunucu sahibini otomatik olarak beyaz listeye ekle
