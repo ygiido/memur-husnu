@@ -2828,144 +2828,142 @@ function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'genel', t
         .sort((a, b) => (b[1].xp || 0) - (a[1].xp || 0));
     const rankIndex = allUsers.findIndex(([uid]) => uid === targetUser.id);
     const rankPos = isOptedOut ? null : (rankIndex !== -1 ? rankIndex + 1 : (allUsers.length > 0 ? allUsers.length + 1 : 1));
+    const rankStr = isOptedOut ? 'Devre Disi' : `#${rankPos.toLocaleString('tr-TR')} / ${allUsers.length}`;
 
-    let rankBadge = '⛔ Kapalı';
-    if (rankPos === 1) rankBadge = '👑 #1';
-    else if (rankPos === 2) rankBadge = '🥈 #2';
-    else if (rankPos === 3) rankBadge = '🥉 #3';
-    else if (typeof rankPos === 'number') rankBadge = `#${rankPos.toLocaleString('tr-TR')}`;
-
-    // Otomatik kazanılan profil rozetleri
+    // Otomatik rozetler
     const badges = [];
-    if (rankPos === 1) badges.push('`👑 Lider`');
-    else if (rankPos === 2 || rankPos === 3) badges.push('`🏆 Top 3`');
-    if (memberObj && memberObj.premiumSince) badges.push('`💎 Booster`');
-    if (msgCount >= 200) badges.push('`💬 Sohbetçi`');
-    if (cekilisWins >= 1) badges.push('`🍀 Şanslı`');
-    if (totalInvites >= 5) badges.push('`📨 Davetçi`');
-    if (Array.isArray(guildDb.etkinlikRolSahipleri) && guildDb.etkinlikRolSahipleri.includes(targetUser.id)) badges.push('`❄️ 2027 Kış`');
+    if (rankPos === 1) badges.push('👑 Lider');
+    else if (rankPos === 2 || rankPos === 3) badges.push('🏆 Top 3');
+    if (memberObj && memberObj.premiumSince) badges.push('💎 Booster');
+    if (msgCount >= 200) badges.push('💬 Sohbetci');
+    if (cekilisWins >= 1) badges.push('🍀 Sansli');
+    if (totalInvites >= 5) badges.push('📨 Davetci');
+    if (Array.isArray(guildDb.etkinlikRolSahipleri) && guildDb.etkinlikRolSahipleri.includes(targetUser.id)) badges.push('❄️ 2027 Kis');
 
-    // Modern XP çubuğu
-    const makeSleekBar = (cur, tot, len = 12) => {
-        const ratio = Math.max(0, Math.min(1, tot > 0 ? cur / tot : 1));
-        const filled = Math.round(ratio * len);
-        return '▰'.repeat(filled) + '▱'.repeat(len - filled);
-    };
-
-    let xpFieldValue = '';
-    if (isOptedOut) {
-        xpFieldValue = '`▱▱▱▱▱▱▱▱▱▱▱▱` **Donduruldu**\n*Seviye sistemi kapalı. Aşağıdaki butondan tekrar açabilirsin.*';
-    } else if (nextLvl) {
-        const prevXp = level > 0 ? XP_LEVELS.find(l => l.level === level)?.xp || 0 : 0;
-        const curInLvl = xp - prevXp;
-        const reqInLvl = nextLvl.xp - prevXp;
-        const remXp = (nextLvl.xp - xp).toLocaleString('tr-TR');
-        const targetRoleId = guildDb.levelRoles?.[String(nextLvl.level)];
-        const nextName = targetRoleId ? `<@&${targetRoleId}>` : `**${nextLvl.title.replace(/\s*\(.*?\)\s*/g, '').trim()}**`;
-        const pct = Math.min(100, Math.floor((curInLvl / reqInLvl) * 100));
-        xpFieldValue = `\`${makeSleekBar(curInLvl, reqInLvl, 12)}\` **%${pct}**\n\`${xp.toLocaleString('tr-TR')}\` / \`${nextLvl.xp.toLocaleString('tr-TR')} XP\` • Sonraki: ${nextName} *(**${remXp} XP** kaldı)*`;
-    } else {
-        xpFieldValue = '`▰▰▰▰▰▰▰▰▰▰▰▰` **%100 • MAKSİMUM**\n🏆 *Sunucudaki en yüksek rütbeye ulaştın!*';
-    }
+    // ANSI renk yardımcıları
+    const R = '\u001b[0m';
+    const C_CYAN = '\u001b[1;36m';
+    const C_GOLD = '\u001b[1;33m';
+    const C_GREEN = '\u001b[1;32m';
+    const C_PINK = '\u001b[1;35m';
+    const C_BLUE = '\u001b[1;34m';
+    const C_RED = '\u001b[1;31m';
+    const C_WHITE = '\u001b[1;37m';
+    const C_GRAY = '\u001b[0;30m';
+    const SEP = `${C_GRAY}────────────────────────────────────${R}`;
 
     // Aktif süreli roller
     const now = Date.now();
     const userTempRoles = (guildDb.tempUserRoles || []).filter(tr => tr.userId === targetUser.id && tr.expiresAt > now);
     const tempRolesText = userTempRoles.length > 0
-        ? userTempRoles.map(tr => `• <@&${tr.roleId}> — \`${formatDurationRemaining(tr.expiresAt - now)}\` kaldı`).join('\n')
+        ? userTempRoles.map(tr => `⏳ <@&${tr.roleId}> · \`${formatDurationRemaining(tr.expiresAt - now)}\``).join('\n')
         : '';
 
-    // Dinamik renk (Önce kullanıcının profil/rol rengi, yoksa seviye rengi)
-    const levelColors = [0x5865f2, 0x3b82f6, 0x10b981, 0xa855f7, 0xf59e0b, 0xef4444, 0xfacc15, 0x06b6d4];
+    let ansiLines = [];
+    let extraFooterLines = [];
+
+    if (activeTab === 'genel') {
+        let xpLine = '';
+        let barLine = '';
+        if (isOptedOut) {
+            xpLine = `${C_RED}XP       ${R} Donduruldu`;
+            barLine = `${C_GRAY}▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱  Sistem kapali${R}`;
+        } else if (nextLvl) {
+            const prevXp = level > 0 ? XP_LEVELS.find(l => l.level === level)?.xp || 0 : 0;
+            const curInLvl = xp - prevXp;
+            const reqInLvl = nextLvl.xp - prevXp;
+            const remXp = (nextLvl.xp - xp).toLocaleString('tr-TR');
+            const pct = Math.min(100, Math.floor((curInLvl / reqInLvl) * 100));
+            const barLen = 15;
+            const filled = Math.round((Math.max(0, Math.min(1, curInLvl / reqInLvl))) * barLen);
+            const barVisual = `${C_CYAN}${'▰'.repeat(filled)}${C_GRAY}${'▱'.repeat(barLen - filled)}${R}`;
+            xpLine = `${C_PINK}XP       ${R} ${C_WHITE}${xp.toLocaleString('tr-TR')}${R} / ${nextLvl.xp.toLocaleString('tr-TR')}  ${C_CYAN}%${pct}${R}`;
+            barLine = `${barVisual}  ${C_GRAY}${remXp} XP kaldi${R}`;
+        } else {
+            xpLine = `${C_PINK}XP       ${R} ${C_WHITE}${xp.toLocaleString('tr-TR')}${R}  ${C_GOLD}MAX${R}`;
+            barLine = `${C_GOLD}▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰${R}  ${C_GOLD}%100${R}`;
+        }
+
+        ansiLines = [
+            `${C_CYAN}SEVIYE   ${R} ${C_WHITE}Lv. ${level}${R} • ${shortTitle}`,
+            `${C_GOLD}SIRALAMA ${R} ${C_WHITE}${rankStr}${R}`,
+            `${C_GREEN}CUZDAN   ${R} ${C_WHITE}${papel.toLocaleString('tr-TR')} Papel${R}  ${C_GRAY}(Harcanan: ${spentPapel.toLocaleString('tr-TR')})${R}`,
+            SEP,
+            xpLine,
+            barLine
+        ];
+        if (currentRoleId) extraFooterLines.push(`🏷️ <@&${currentRoleId}>`);
+        if (tempRolesText) extraFooterLines.push(tempRolesText);
+    } else if (activeTab === 'istatistik') {
+        const joinedTs = (memberObj && memberObj.joinedTimestamp) ? memberObj.joinedTimestamp : (uData.lastJoin || null);
+        const joinedStr = joinedTs ? new Date(joinedTs).toLocaleDateString('tr-TR') : 'Bilinmiyor';
+        const createdStr = targetUser.createdTimestamp ? new Date(targetUser.createdTimestamp).toLocaleDateString('tr-TR') : 'Bilinmiyor';
+        const ks = uData.kartopuStats || { atilan: 0, isabet: 0 };
+        const sicilStr = uData.sicilli ? `${C_RED}Sicilli${R}` : `${C_GREEN}Temiz${R}`;
+
+        ansiLines = [
+            `${C_CYAN}MESAJ    ${R} ${C_WHITE}${msgCount.toLocaleString('tr-TR')} mesaj${R}`,
+            `${C_GOLD}DAVET    ${R} ${C_WHITE}${totalInvites.toLocaleString('tr-TR')} davet${R}`,
+            `${C_PINK}KARTOPU  ${R} ${C_WHITE}${ks.atilan || 0} atis${R} • ${C_CYAN}${ks.isabet || 0} isabet${R}`,
+            SEP,
+            `${C_BLUE}KATILIM  ${R} ${joinedStr}  ${C_GRAY}(Hesap: ${createdStr})${R}`,
+            `${C_GREEN}SICIL    ${R} ${sicilStr}`
+        ];
+    } else if (activeTab === 'cekilis') {
+        const piyangoBilet = guildDb.piyango?.biletler?.[targetUser.id];
+        const biletStr = piyangoBilet
+            ? `${C_GREEN}Bilet #${typeof piyangoBilet === 'object' ? piyangoBilet.no : piyangoBilet}${R} ${C_GRAY}(2027)${R}`
+            : `${C_GRAY}Alinmadi (/piyango islem:al)${R}`;
+
+        ansiLines = [
+            `${C_GOLD}GALIBIYET${R} ${C_WHITE}${cekilisWins.toLocaleString('tr-TR')} cekilis${R}`,
+            `${C_GREEN}PAPEL    ${R} ${C_WHITE}${cekilisPapel.toLocaleString('tr-TR')} Papel${R}`,
+            `${C_CYAN}XP       ${R} ${C_WHITE}${cekilisXp.toLocaleString('tr-TR')} XP${R}`,
+            SEP,
+            `${C_PINK}PIYANGO  ${R} ${biletStr}`
+        ];
+        if (tempRolesText) extraFooterLines.push(tempRolesText);
+    }
+
+    // Dinamik renk
+    const levelColors = [0x2b2d31, 0x3b82f6, 0x10b981, 0xa855f7, 0xf59e0b, 0xef4444, 0xfacc15, 0x06b6d4];
     const memberAccent = (memberObj && memberObj.displayColor && memberObj.displayColor !== 0) ? memberObj.displayColor : null;
     const userAccent = targetUser.accentColor || null;
-    const embedColor = isOptedOut ? 0xed4245 : (userAccent || memberAccent || levelColors[level] || 0x5865f2);
+    const embedColor = isOptedOut ? 0xed4245 : (userAccent || memberAccent || levelColors[level] || 0x2b2d31);
 
-    const roleDisplay = currentRoleId ? `<@&${currentRoleId}>` : `\`${shortTitle}\``;
     const displayName = memberObj ? memberObj.displayName : targetUser.displayName;
     const avatarUrl = (memberObj && memberObj.displayAvatarURL)
         ? memberObj.displayAvatarURL({ dynamic: true, size: 256 })
         : targetUser.displayAvatarURL({ dynamic: true, size: 256 });
     const bannerUrl = typeof targetUser.bannerURL === 'function' ? targetUser.bannerURL({ size: 1024 }) : null;
 
-    // Üst kısım (Sade, sıcak, mekanik olmayan giriş)
-    let headerDesc = `### ${displayName}\n`;
-    if (badges.length > 0) headerDesc += `${badges.join(' ')}\n`;
-    if (userBio) headerDesc += `\n> *${userBio}*`;
-    if (isOptedOut) headerDesc += `\n\n> ⛔ *Seviye kazanımı şu an devre dışı.*`;
+    let desc = '';
+    if (badges.length > 0) desc += `${badges.map(b => `\`${b}\``).join(' ')}\n`;
+    if (userBio) desc += `> *${userBio}*\n`;
+    desc += `\`\`\`ansi\n${ansiLines.join('\n')}\n\`\`\``;
+    if (extraFooterLines.length > 0) desc += `\n${extraFooterLines.join('\n')}`;
 
     const embed = new EmbedBuilder()
-        .setAuthor({ name: `@${targetUser.username}`, iconURL: avatarUrl })
+        .setAuthor({ name: `${displayName}  (@${targetUser.username})`, iconURL: avatarUrl })
         .setColor(embedColor)
-        .setDescription(headerDesc)
+        .setDescription(desc)
         .setThumbnail(avatarUrl)
         .setFooter({
-            text: `${guild.name} • ${activeTab === 'genel' ? 'Genel Bakış' : (activeTab === 'istatistik' ? 'İstatistikler' : 'Çekiliş & Ödüller')}`,
+            text: `${guild.name} · ${activeTab === 'genel' ? 'Profil' : (activeTab === 'istatistik' ? 'İstatistik' : 'Çekiliş')}`,
             iconURL: guild.iconURL({ dynamic: true }) || undefined
-        })
-        .setTimestamp();
+        });
 
     if (bannerUrl) embed.setImage(bannerUrl);
 
-    if (activeTab === 'genel') {
-        embed.addFields(
-            { name: '✨ Seviye', value: `**Lv. ${level}** • ${shortTitle}\n${roleDisplay}`, inline: true },
-            { name: '🏆 Sıralama', value: `**${rankBadge}**\n*${allUsers.length} üye arasında*`, inline: true },
-            { name: '💵 Cüzdan', value: `**${papel.toLocaleString('tr-TR')}** Papel\n*Harcanan: ${spentPapel.toLocaleString('tr-TR')}*`, inline: true },
-            { name: '⚡ İlerleme', value: xpFieldValue, inline: false }
-        );
-        if (tempRolesText) {
-            embed.addFields({ name: '⏳ Süreli Roller', value: tempRolesText, inline: false });
-        }
-    } else if (activeTab === 'istatistik') {
-        const joinedSec = (memberObj && memberObj.joinedTimestamp)
-            ? Math.floor(memberObj.joinedTimestamp / 1000)
-            : (uData.lastJoin ? Math.floor(uData.lastJoin / 1000) : null);
-        const createdSec = targetUser.createdTimestamp ? Math.floor(targetUser.createdTimestamp / 1000) : null;
-        const ks = uData.kartopuStats || { atilan: 0, isabet: 0, vuruldu: 0 };
-
-        embed.addFields(
-            { name: '💬 Mesaj', value: `**${msgCount.toLocaleString('tr-TR')}** mesaj`, inline: true },
-            { name: '📨 Davet', value: `**${totalInvites.toLocaleString('tr-TR')}** davet`, inline: true },
-            { name: '❄️ Kartopu', value: `**${ks.atilan || 0}** atış • **${ks.isabet || 0}** isabet`, inline: true },
-            { name: '📅 Katılım', value: joinedSec ? `<t:${joinedSec}:D>\n*<t:${joinedSec}:R>*` : '*Bilinmiyor*', inline: true },
-            { name: '🗓️ Hesap', value: createdSec ? `<t:${createdSec}:D>\n*<t:${createdSec}:R>*` : '*Bilinmiyor*', inline: true },
-            { name: '🛡️ Sicil', value: uData.sicilli ? '⚠️ **Sicilli**' : '✅ **Temiz**', inline: true }
-        );
-    } else if (activeTab === 'cekilis') {
-        const piyangoBilet = guildDb.piyango?.biletler?.[targetUser.id];
-        const biletText = piyangoBilet
-            ? `🎟️ Biletin hazır: **#${typeof piyangoBilet === 'object' ? piyangoBilet.no : piyangoBilet}**`
-            : `Henüz bilet alınmadı • \`/piyango islem:al\``;
-
-        embed.addFields(
-            { name: '🏆 Galibiyet', value: `**${cekilisWins.toLocaleString('tr-TR')}** çekiliş`, inline: true },
-            { name: '💰 Çekiliş Papeli', value: `**${cekilisPapel.toLocaleString('tr-TR')}** Papel`, inline: true },
-            { name: '⚡ Çekiliş XP', value: `**${cekilisXp.toLocaleString('tr-TR')}** XP`, inline: true },
-            { name: '🎟️ 2027 Yılbaşı Piyangosu', value: biletText, inline: false }
-        );
-        if (tempRolesText) {
-            embed.addFields({ name: '⏳ Süreli Roller', value: tempRolesText, inline: false });
-        }
-    }
-
-    const tabRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`btn_prof_tab_genel_${targetUser.id}`).setLabel('Genel').setEmoji('👤').setStyle(activeTab === 'genel' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'genel'),
-        new ButtonBuilder().setCustomId(`btn_prof_tab_istatistik_${targetUser.id}`).setLabel('İstatistikler').setEmoji('📊').setStyle(activeTab === 'istatistik' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'istatistik'),
-        new ButtonBuilder().setCustomId(`btn_prof_tab_cekilis_${targetUser.id}`).setLabel('Çekilişler').setEmoji('🎉').setStyle(activeTab === 'cekilis' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'cekilis'),
-        new ButtonBuilder().setCustomId(`btn_profile_refresh_${targetUser.id}_${activeTab}`).setEmoji('🔄').setStyle(ButtonStyle.Secondary)
+    const singleRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`btn_prof_tab_genel_${targetUser.id}`).setLabel('Genel').setStyle(activeTab === 'genel' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'genel'),
+        new ButtonBuilder().setCustomId(`btn_prof_tab_istatistik_${targetUser.id}`).setLabel('İstatistik').setStyle(activeTab === 'istatistik' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'istatistik'),
+        new ButtonBuilder().setCustomId(`btn_prof_tab_cekilis_${targetUser.id}`).setLabel('Çekiliş').setStyle(activeTab === 'cekilis' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'cekilis'),
+        new ButtonBuilder().setCustomId(`btn_prof_bio_${targetUser.id}`).setLabel('Biyo').setEmoji('✏️').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Market').setEmoji('🏪').setStyle(ButtonStyle.Success)
     );
 
-    const actionRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Market').setEmoji('🏪').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId(`btn_prof_bio_${targetUser.id}`).setLabel('Biyografi').setEmoji('✏️').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Bilgi').setEmoji('ℹ️').setStyle(ButtonStyle.Secondary),
-        isOptedOut
-            ? new ButtonBuilder().setCustomId('btn_toggle_user_xp').setLabel('XP Aç').setStyle(ButtonStyle.Success)
-            : new ButtonBuilder().setCustomId('btn_toggle_user_xp').setLabel('XP Kapat').setStyle(ButtonStyle.Danger)
-    );
-
-    return { embeds: [embed], components: [tabRow, actionRow], ephemeral: true };
+    return { embeds: [embed], components: [singleRow], ephemeral: true };
 }
 
 function buildLeaderboardView(guild, guildDb, type = 'xp', targetUserId = null) {
