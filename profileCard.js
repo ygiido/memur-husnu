@@ -107,6 +107,7 @@ async function renderProfileCardPNG(data) {
         piyangoBilet = null,
         bio = '',
         badges = [],
+        boostBadges = [],
         guildName = 'MARTIANS',
         activeTab = 'genel'
     } = data;
@@ -250,7 +251,54 @@ async function renderProfileCardPNG(data) {
 
     ctx.font = '500 15px Poppins';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText(`@${username}`, infoX, 114);
+    const handleText = `@${username}`;
+    ctx.fillText(handleText, infoX, 114);
+
+    // Aktif 2x Rol Bonus Rozetleri (Sadece kullanıcıda aktif boost rolü varsa görünür)
+    if (Array.isArray(boostBadges) && boostBadges.length > 0) {
+        const handleWidth = ctx.measureText(handleText).width;
+        let pillX = infoX + handleWidth + 14;
+        const pillY = 97;
+        const pillH = 22;
+        const maxPillRight = 746;
+
+        for (const badge of boostBadges) {
+            const label = String(badge.label || '').toUpperCase();
+            const color = badge.color || '#38bdf8';
+            if (!label) continue;
+
+            ctx.font = '700 10.5px Poppins';
+            const textW = ctx.measureText(label).width;
+            const pillW = textW + 26; // sol parlayan nokta + padding
+            if (pillX + pillW > maxPillRight) break;
+
+            ctx.save();
+            drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 11);
+            ctx.fillStyle = `${color}22`;
+            ctx.fill();
+            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = `${color}99`;
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 10;
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            // Parlayan durum noktası
+            ctx.beginPath();
+            ctx.arc(pillX + 10, pillY + pillH / 2, 3.2, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+
+            // Rozet yazısı
+            ctx.fillStyle = '#f8fafc';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, pillX + 18, pillY + pillH / 2 + 0.5);
+            ctx.restore();
+
+            pillX += pillW + 8;
+        }
+    }
 
     // Biyografi satırı
     if (bio) {

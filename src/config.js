@@ -72,6 +72,47 @@ function formatDurationRemaining(ms) {
     return `${mins} dakika`;
 }
 
+function parseMarketBonusInput(rawStr) {
+    const clean = String(rawStr || '').toLocaleLowerCase('tr-TR').trim();
+    if (!clean || clean === 'yok' || clean === '0' || clean === '-') {
+        return { xpMultiplier: 1, papelMultiplier: 1, invalid: false };
+    }
+    const hasXp = clean.includes('xp');
+    const hasPapel = clean.includes('papel');
+    const hasBoth = clean.includes('hepsi') || clean.includes('ikisi') || clean.includes('all') || (hasXp && hasPapel);
+
+    if (hasBoth) return { xpMultiplier: 2, papelMultiplier: 2, invalid: false };
+    if (hasXp) return { xpMultiplier: 2, papelMultiplier: 1, invalid: false };
+    if (hasPapel) return { xpMultiplier: 1, papelMultiplier: 2, invalid: false };
+    return { xpMultiplier: 1, papelMultiplier: 1, invalid: true };
+}
+
+function formatMarketBonusLabel(item) {
+    const xpMult = Number(item?.xpMultiplier) || 1;
+    const papelMult = Number(item?.papelMultiplier) || 1;
+    if (xpMult > 1 && papelMult > 1) return '🌟 2x XP + 2x Papel';
+    if (xpMult > 1) return '⚡ 2x XP';
+    if (papelMult > 1) return '💵 2x Papel';
+    return '';
+}
+
+function getMemberMarketMultipliers(member, guildDb) {
+    let xpMult = 1;
+    let papelMult = 1;
+    if (!member || !member.roles || !member.roles.cache || !guildDb || !Array.isArray(guildDb.marketRoles)) {
+        return { xpMult, papelMult };
+    }
+    for (const item of guildDb.marketRoles) {
+        if (!item || !item.roleId) continue;
+        if (!member.roles.cache.has(item.roleId)) continue;
+        const itemXp = Number(item.xpMultiplier) || 1;
+        const itemPapel = Number(item.papelMultiplier) || 1;
+        if (itemXp > xpMult) xpMult = Math.min(2, itemXp);
+        if (itemPapel > papelMult) papelMult = Math.min(2, itemPapel);
+    }
+    return { xpMult, papelMult };
+}
+
 module.exports = {
     BOT_VERSION,
     SUPER_OWNER_ID,
@@ -82,5 +123,8 @@ module.exports = {
     getNextLevelInfo,
     makeProgressBar,
     formatDurationLabel,
-    formatDurationRemaining
+    formatDurationRemaining,
+    parseMarketBonusInput,
+    formatMarketBonusLabel,
+    getMemberMarketMultipliers
 };

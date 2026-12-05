@@ -426,14 +426,6 @@ function getSlashCommands() {
             ]
         },
         {
-            name: 'cift-xp-baslat',
-            description: 'Sunucuda anlık 2x XP etkinliği başlatır (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'dakika', type: 4, description: 'Etkinlik süresi (Dakika, varsayılan: 30)', required: false }
-            ]
-        },
-        {
             name: 'etkinlik-paneli',
             description: 'Kış temalı eğlence buton rolü panelini kanala gönderir (Sadece Yöneticiler).',
             default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),

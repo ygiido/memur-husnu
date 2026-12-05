@@ -35,7 +35,8 @@ require('dotenv').config();
 const {
     BOT_VERSION, SUPER_OWNER_ID, ALLOWED_GUILDS, PUBLIC_COMMANDS,
     XP_LEVELS, calculateLevel, getNextLevelInfo, makeProgressBar,
-    formatDurationLabel, formatDurationRemaining
+    formatDurationLabel, formatDurationRemaining,
+    parseMarketBonusInput, formatMarketBonusLabel, getMemberMarketMultipliers
 } = require('./src/config');
 const {
     setLogger: setDBLogger, getDB, saveDB, initMongoDB,
@@ -975,16 +976,14 @@ setInterval(async () => {
             if (userData.lastVoiceXp === undefined) userData.lastVoiceXp = 0;
 
             const nowTime = Date.now();
+            const { xpMult, papelMult } = getMemberMarketMultipliers(member, db[guild.id]);
+
             // Seste XP aldıktan sonra en az 90 saniye (1 dk ses + 30 sn soğuma süresi) boyunca tekrar XP kazanamaz
             if (!userData.xpDisabled && nowTime - userData.lastVoiceXp >= 90000) {
                 userData.lastVoiceXp = nowTime;
                 let voiceXp = Math.floor(Math.random() * 11) + 10;
                 if (vs.streaming || vs.selfVideo) voiceXp = Math.floor(voiceXp * 1.5);
-
-                // 2X Çift XP Etkinliği Kontrolü
-                if (db[guild.id]?.doubleXpUntil && db[guild.id].doubleXpUntil > nowTime) {
-                    voiceXp *= 2;
-                }
+                if (xpMult > 1) voiceXp *= xpMult;
 
                 userData.xp += voiceXp;
                 dbUpdated = true;
@@ -996,6 +995,7 @@ setInterval(async () => {
                 // Şansa bağlı artış: %2 şansla 2 Papel
                 const lucky = Math.random();
                 if (lucky < 0.02) papelDrop = 2;
+                if (papelMult > 1) papelDrop *= papelMult;
 
                 userData.papel += papelDrop;
                 dbUpdated = true;
@@ -1558,7 +1558,11 @@ function buildEkonomiDashboard(guildDb) {
 
     let marketText = 'Henüz markete satılık bir rol eklenmedi.';
     if (marketRoles.length > 0) {
-        marketText = marketRoles.map((item, idx) => `**${idx + 1}.** <@&${item.roleId}> — **${item.price.toLocaleString('tr-TR')} Papel** (${formatDurationLabel(item.durationDays)})`).join('\n');
+        marketText = marketRoles.map((item, idx) => {
+            const bonusLbl = formatMarketBonusLabel(item);
+            const bonusSuffix = bonusLbl ? ` • **${bonusLbl}**` : '';
+            return `**${idx + 1}.** <@&${item.roleId}> — **${item.price.toLocaleString('tr-TR')} Papel** (${formatDurationLabel(item.durationDays)})${bonusSuffix}`;
+        }).join('\n');
     }
 
     const embed = new EmbedBuilder()
@@ -2207,14 +2211,24 @@ function buildMarketView(guild, guildDb, user) {
             const durTag = formatDurationLabel(item.durationDays);
             const isTemp = item.durationDays && item.durationDays > 0;
             const durDisplay = isTemp ? `⏳ **${durTag}** *(Süre bitince otomatik kaldırılır)*` : '♾️ **Kalıcı (Ömür Boyu)**';
+            const bonusLabel = formatMarketBonusLabel(item);
+            const descBonus = bonusLabel ? ` • ${bonusLabel}` : '';
 
             selectOptions.push({
                 label: `${isTemp ? `${durTag} ` : ''}${rName}`.slice(0, 100),
-                description: `${item.price.toLocaleString('tr-TR')} Papel — ${durTag}`,
+                description: `${item.price.toLocaleString('tr-TR')} Papel — ${durTag}${descBonus}`.slice(0, 100),
                 value: item.roleId,
                 emoji: isTemp ? '⏳' : '👑'
             });
 
+            if (bonusLabel) {
+                return (
+                    `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
+                    `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
+                    `> ├ ✨ **Özellik:** **${bonusLabel}**\n` +
+                    `> └ ⏱️ **Kullanım:** ${durDisplay}`
+                );
+            }
             return (
                 `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
                 `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
@@ -2285,14 +2299,24 @@ function buildPublicMarketShowcase(guild, guildDb) {
             const durTag = formatDurationLabel(item.durationDays);
             const isTemp = item.durationDays && item.durationDays > 0;
             const durDisplay = isTemp ? `⏳ **${durTag}** *(Süre bitince otomatik kaldırılır)*` : '♾️ **Kalıcı (Ömür Boyu)**';
+            const bonusLabel = formatMarketBonusLabel(item);
+            const descBonus = bonusLabel ? ` • ${bonusLabel}` : '';
 
             selectOptions.push({
                 label: `${isTemp ? `${durTag} ` : ''}${rName}`.slice(0, 100),
-                description: `${item.price.toLocaleString('tr-TR')} Papel — ${durTag}`,
+                description: `${item.price.toLocaleString('tr-TR')} Papel — ${durTag}${descBonus}`.slice(0, 100),
                 value: item.roleId,
                 emoji: isTemp ? '⏳' : '👑'
             });
 
+            if (bonusLabel) {
+                return (
+                    `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
+                    `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
+                    `> ├ ✨ **Özellik:** **${bonusLabel}**\n` +
+                    `> └ ⏱️ **Kullanım:** ${durDisplay}`
+                );
+            }
             return (
                 `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
                 `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
@@ -2423,6 +2447,10 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
     const ks = uData.kartopuStats || { atilan: 0, isabet: 0 };
     const rawPiyango = guildDb.piyango?.biletler?.[targetUser.id];
     const piyangoBilet = rawPiyango ? (typeof rawPiyango === 'object' ? rawPiyango.no : rawPiyango) : null;
+    const { xpMult, papelMult } = getMemberMarketMultipliers(memberObj, guildDb);
+    const boostBadges = [];
+    if (xpMult > 1) boostBadges.push({ label: '2X XP AKTİF', color: '#38bdf8' });
+    if (papelMult > 1) boostBadges.push({ label: '2X PAPEL AKTİF', color: '#facc15' });
 
     const pngBuffer = await renderProfileCardPNG({
         displayName,
@@ -2453,6 +2481,7 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
         sicilli: Boolean(uData.sicilli),
         piyangoBilet,
         bio: userBio,
+        boostBadges,
         guildName: guild.name,
         activeTab
     });
@@ -4289,13 +4318,16 @@ client.on('interactionCreate', async interaction => {
                     });
                 }
 
-                const gunlukOdul = Math.floor(Math.random() * 11) + 5; // 5 ile 15 arasında rastgele (dahil)
+                const baseOdul = Math.floor(Math.random() * 11) + 5; // 5 ile 15 arasında rastgele (dahil)
+                const { papelMult } = getMemberMarketMultipliers(interaction.member, db[guildId]);
+                const gunlukOdul = baseOdul * papelMult;
                 uData.lastDaily = now;
                 uData.papel += gunlukOdul;
                 saveDB(db);
 
+                const bonusNote = papelMult > 1 ? ` *(💵 **2x Papel** rol bonusu aktif: ${baseOdul} → ${gunlukOdul} Papel!)*` : '';
                 return interaction.editReply({
-                    content: `🎉 Tebrikler! 24 saatlik günlük **${gunlukOdul} Papel** 💵 ödülünüzü aldınız.\nGüncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
+                    content: `🎉 Tebrikler! 24 saatlik günlük **${gunlukOdul} Papel** 💵 ödülünüzü aldınız.${bonusNote}\nGüncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
                 });
             }
 
@@ -4958,36 +4990,7 @@ client.on('interactionCreate', async interaction => {
                 }
             }
 
-            // 5. /cift-xp-baslat (Yöneticilere özel anlık 2x XP etkinliği)
-            if (commandName === 'cift-xp-baslat') {
-                if (!isAdmin) {
-                    return interaction.editReply({ content: '❌ Bu komutu yalnızca Sunucu Yöneticileri kullanabilir.' });
-                }
-
-                ensureGuildDB(db, guildId);
-                const dakika = interaction.options.getInteger('dakika') || 30;
-                const bitis = Date.now() + (dakika * 60 * 1000);
-
-                db[guildId].doubleXpUntil = bitis;
-                saveDB(db);
-
-                const embed = new EmbedBuilder()
-                    .setTitle('⚡ 2X ÇİFT XP ETKİNLİĞİ BAŞLADI! ⚡')
-                    .setDescription(
-                        `📢 **DİKKAT TÜM SUNUCU!**\n\n` +
-                        `Önümüzdeki **${dakika} dakika** boyunca sunucuda gönderilen tüm mesajlar ve seste geçirilen tüm dakikalar **2 KAT DAHA FAZLA XP** kazandıracak! 🚀\n\n` +
-                        `⏳ **Bitiş Zamanı:** <t:${Math.floor(bitis / 1000)}:R> (<t:${Math.floor(bitis / 1000)}:t>)\n\n` +
-                        `*Hemen sohbete ve ses odalarına akın edin, seviyenizi katlayın!* 🎙️💬`
-                    )
-                    .setColor(0xe74c3c)
-                    .setThumbnail('https://cdn-icons-png.flaticon.com/512/3176/3176298.png')
-                    .setFooter({ text: 'Memur Hüsnü XP Hızlandırma Etkinliği' })
-                    .setTimestamp();
-
-                return interaction.editReply({ content: '@everyone', embeds: [embed] });
-            }
-
-            // 6. /etkinlik-paneli (Kış temalı eğlence buton rolü paneli)
+            // 5. /etkinlik-paneli (Kış temalı eğlence buton rolü paneli)
             if (commandName === 'etkinlik-paneli') {
                 if (!isAdmin) {
                     return safeReply(interaction, { content: '❌ Bu komutu yalnızca Sunucu Yöneticileri kullanabilir.', ephemeral: true });
@@ -5481,8 +5484,10 @@ client.on('interactionCreate', async interaction => {
                 try {
                     await interaction.member.roles.add(targetRoleId);
                     const durText = isTemporary ? `\n⏳ **Süre:** **${formatDurationLabel(item.durationDays)}** (Süre bittiğinde otomatik kaldırılacaktır)` : '\n♾️ **Süre:** **Kalıcı**';
+                    const bonusLbl = formatMarketBonusLabel(item);
+                    const bonusText = bonusLbl ? `\n✨ **Aktif Özellik:** **${bonusLbl}** *(Rol sende olduğu sürece otomatik işler)*` : '';
                     return interaction.reply({
-                        content: `🎉 Tebrikler! **${item.price.toLocaleString('tr-TR')} Papel** karşılığında <@&${targetRoleId}> rolünü başarıyla satın aldınız!${durText}\n💵 Kalan Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
+                        content: `🎉 Tebrikler! **${item.price.toLocaleString('tr-TR')} Papel** karşılığında <@&${targetRoleId}> rolünü başarıyla satın aldınız!${durText}${bonusText}\n💵 Kalan Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
                         ephemeral: true
                     });
                 } catch (err) {
@@ -5642,9 +5647,18 @@ client.on('interactionCreate', async interaction => {
                     .setMaxLength(5)
                     .setRequired(false);
 
+                const bonusInput = new TextInputBuilder()
+                    .setCustomId('market_bonus_val')
+                    .setLabel('Bonus Özelliği (İsteğe Bağlı)')
+                    .setPlaceholder('2x xp | 2x papel | 2x hepsi (Boş = Bonus Yok)')
+                    .setStyle(TextInputStyle.Short)
+                    .setMaxLength(20)
+                    .setRequired(false);
+
                 modal.addComponents(
                     new ActionRowBuilder().addComponents(priceInput),
-                    new ActionRowBuilder().addComponents(durationInput)
+                    new ActionRowBuilder().addComponents(durationInput),
+                    new ActionRowBuilder().addComponents(bonusInput)
                 );
                 return interaction.showModal(modal);
             }
@@ -7688,6 +7702,7 @@ client.on('interactionCreate', async interaction => {
                 const roleId = interaction.customId.replace('modal_market_price_', '');
                 const priceStr = interaction.fields.getTextInputValue('market_price_val')?.trim();
                 const durationStr = interaction.fields.getTextInputValue('market_duration_val')?.trim() || '0';
+                const bonusStr = interaction.fields.getTextInputValue('market_bonus_val')?.trim() || '';
                 const price = parseInt(priceStr, 10);
                 const durationDays = parseInt(durationStr, 10) || 0;
 
@@ -7695,19 +7710,34 @@ client.on('interactionCreate', async interaction => {
                     return interaction.reply({ content: '❌ Geçersiz fiyat! Lütfen en az 1 veya daha yüksek bir tam sayı girin.', ephemeral: true });
                 }
 
+                const parsedBonus = parseMarketBonusInput(bonusStr);
+                if (parsedBonus.invalid) {
+                    return interaction.reply({ content: '❌ Geçersiz bonus değeri! `2x xp`, `2x papel`, `2x hepsi` yazabilir veya boş bırakabilirsiniz.', ephemeral: true });
+                }
+
                 if (!Array.isArray(db[guildId].marketRoles)) db[guildId].marketRoles = [];
                 const existingIdx = db[guildId].marketRoles.findIndex(r => r.roleId === roleId);
                 if (existingIdx !== -1) {
                     db[guildId].marketRoles[existingIdx].price = price;
                     db[guildId].marketRoles[existingIdx].durationDays = durationDays;
+                    db[guildId].marketRoles[existingIdx].xpMultiplier = parsedBonus.xpMultiplier;
+                    db[guildId].marketRoles[existingIdx].papelMultiplier = parsedBonus.papelMultiplier;
                 } else {
-                    db[guildId].marketRoles.push({ roleId, price, durationDays });
+                    db[guildId].marketRoles.push({
+                        roleId,
+                        price,
+                        durationDays,
+                        xpMultiplier: parsedBonus.xpMultiplier,
+                        papelMultiplier: parsedBonus.papelMultiplier
+                    });
                 }
                 saveDB(db);
                 syncPublicMarketShowcase(interaction.guild, db).catch(() => { });
 
                 const durLabel = formatDurationLabel(durationDays);
-                return interaction.reply({ content: `✅ <@&${roleId}> rolü **${price.toLocaleString('tr-TR')} Papel** fiyatıyla ve **${durLabel}** süresiyle markete başarıyla eklendi!`, ephemeral: true });
+                const bonusLbl = formatMarketBonusLabel(parsedBonus);
+                const bonusMsg = bonusLbl ? ` ve **${bonusLbl}** özelliğiyle` : '';
+                return interaction.reply({ content: `✅ <@&${roleId}> rolü **${price.toLocaleString('tr-TR')} Papel** fiyatıyla, **${durLabel}** süresiyle${bonusMsg} markete başarıyla eklendi!`, ephemeral: true });
             }
 
             if (interaction.customId === 'modal_add_custom_kufur') {
@@ -8079,16 +8109,13 @@ client.on('messageCreate', async message => {
         if (nowTime - uDataMsg.lastMsgTime >= 45000) {
             uDataMsg.lastMsgTime = nowTime;
             uDataMsg.msgCount += 1;
+            const { xpMult, papelMult } = getMemberMarketMultipliers(message.member, db[guildId]);
 
             // Seviye sisteminden çıkmamışsa XP ve Seviye kazanır
             if (!uDataMsg.xpDisabled) {
                 // Mesaj başı 5-12 XP
                 let earnedXp = Math.floor(Math.random() * 8) + 5;
-
-                // 2X Çift XP Etkinliği Kontrolü
-                if (db[guildId]?.doubleXpUntil && db[guildId].doubleXpUntil > nowTime) {
-                    earnedXp *= 2;
-                }
+                if (xpMult > 1) earnedXp *= xpMult;
 
                 uDataMsg.xp += earnedXp;
 
@@ -8112,10 +8139,15 @@ client.on('messageCreate', async message => {
                 let papelGain = 1;
                 // Şansa bağlı papel artışı (%2 şansla 2 Papel)
                 const luckyRoll = Math.random();
-                if (luckyRoll < 0.02) papelGain = 2;
+                const isLucky = luckyRoll < 0.02;
+                if (isLucky) papelGain = 2;
+                if (papelMult > 1) papelGain *= papelMult;
 
                 uDataMsg.papel += papelGain;
-                const extraNote = papelGain > 1 ? ` *(Şanslı Damla: +${papelGain} Papel!)*` : '';
+                const notes = [];
+                if (isLucky) notes.push('Şanslı Damla');
+                if (papelMult > 1) notes.push('2x Papel Rolü');
+                const extraNote = notes.length > 0 ? ` *(${notes.join(' + ')}: +${papelGain} Papel!)*` : '';
                 message.channel.send(`💵 Tebrikler <@${message.author.id}>, 100 mesajı tamamlayarak **+${papelGain} Papel** kazandınız!${extraNote}`).then(m => setTimeout(() => m.delete().catch(() => { }), 6000)).catch(() => { });
             }
 
