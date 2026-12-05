@@ -16,6 +16,7 @@ const {
     AttachmentBuilder, ChannelType, AuditLogEvent, ActivityType
 } = require('discord.js');
 const fs = require('fs');
+const { renderProfileCardPNG } = require('./profileCard');
 const http = require('http');
 const { spawn, execFile } = require('child_process');
 const { Readable } = require('stream');
@@ -2803,7 +2804,7 @@ function buildMarketView(guild, guildDb, user) {
     return { embeds: [embed], components, ephemeral: true };
 }
 
-function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'genel', targetMember = null) {
+async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'genel', targetMember = null) {
     const memberObj = targetMember || guild.members.cache.get(targetUser.id) || null;
     const uData = (guildDb.users && guildDb.users[targetUser.id]) || {};
     const xp = uData.xp || 0;
@@ -2818,9 +2819,9 @@ function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'genel', t
     const isOptedOut = Boolean(uData.xpDisabled);
     const level = calculateLevel(xp);
     const nextLvl = getNextLevelInfo(xp);
+    const prevXp = level > 0 ? XP_LEVELS.find(l => l.level === level)?.xp || 0 : 0;
     const rawTitle = XP_LEVELS.find(l => l.level === level)?.title || 'Gezgin';
     const shortTitle = rawTitle.replace(/\s*\(.*?\)\s*/g, '').trim();
-    const currentRoleId = guildDb.levelRoles?.[String(level)];
 
     // Sunucu sıralaması
     const allUsers = Object.entries(guildDb.users || {})
@@ -2828,142 +2829,96 @@ function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'genel', t
         .sort((a, b) => (b[1].xp || 0) - (a[1].xp || 0));
     const rankIndex = allUsers.findIndex(([uid]) => uid === targetUser.id);
     const rankPos = isOptedOut ? null : (rankIndex !== -1 ? rankIndex + 1 : (allUsers.length > 0 ? allUsers.length + 1 : 1));
-    const rankStr = isOptedOut ? 'Devre Disi' : `#${rankPos.toLocaleString('tr-TR')} / ${allUsers.length}`;
 
-    // Otomatik rozetler
+    // Otomatik kazanılan rozetler
     const badges = [];
-    if (rankPos === 1) badges.push('👑 Lider');
-    else if (rankPos === 2 || rankPos === 3) badges.push('🏆 Top 3');
-    if (memberObj && memberObj.premiumSince) badges.push('💎 Booster');
-    if (msgCount >= 200) badges.push('💬 Sohbetci');
-    if (cekilisWins >= 1) badges.push('🍀 Sansli');
-    if (totalInvites >= 5) badges.push('📨 Davetci');
-    if (Array.isArray(guildDb.etkinlikRolSahipleri) && guildDb.etkinlikRolSahipleri.includes(targetUser.id)) badges.push('❄️ 2027 Kis');
+    if (rankPos === 1) badges.push('LİDER');
+    else if (rankPos === 2 || rankPos === 3) badges.push('TOP 3');
+    if (memberObj && memberObj.premiumSince) badges.push('BOOSTER');
+    if (msgCount >= 200) badges.push('SOHBETÇİ');
+    if (cekilisWins >= 1) badges.push('ŞANSLI');
+    if (totalInvites >= 5) badges.push('DAVETÇİ');
+    if (Array.isArray(guildDb.etkinlikRolSahipleri) && guildDb.etkinlikRolSahipleri.includes(targetUser.id)) badges.push('2027 KIŞ');
 
-    // ANSI renk yardımcıları
-    const R = '\u001b[0m';
-    const C_CYAN = '\u001b[1;36m';
-    const C_GOLD = '\u001b[1;33m';
-    const C_GREEN = '\u001b[1;32m';
-    const C_PINK = '\u001b[1;35m';
-    const C_BLUE = '\u001b[1;34m';
-    const C_RED = '\u001b[1;31m';
-    const C_WHITE = '\u001b[1;37m';
-    const C_GRAY = '\u001b[0;30m';
-    const SEP = `${C_GRAY}────────────────────────────────────${R}`;
-
-    // Aktif süreli roller
-    const now = Date.now();
-    const userTempRoles = (guildDb.tempUserRoles || []).filter(tr => tr.userId === targetUser.id && tr.expiresAt > now);
-    const tempRolesText = userTempRoles.length > 0
-        ? userTempRoles.map(tr => `⏳ <@&${tr.roleId}> · \`${formatDurationRemaining(tr.expiresAt - now)}\``).join('\n')
-        : '';
-
-    let ansiLines = [];
-    let extraFooterLines = [];
-
-    if (activeTab === 'genel') {
-        let xpLine = '';
-        let barLine = '';
-        if (isOptedOut) {
-            xpLine = `${C_RED}XP       ${R} Donduruldu`;
-            barLine = `${C_GRAY}▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱  Sistem kapali${R}`;
-        } else if (nextLvl) {
-            const prevXp = level > 0 ? XP_LEVELS.find(l => l.level === level)?.xp || 0 : 0;
-            const curInLvl = xp - prevXp;
-            const reqInLvl = nextLvl.xp - prevXp;
-            const remXp = (nextLvl.xp - xp).toLocaleString('tr-TR');
-            const pct = Math.min(100, Math.floor((curInLvl / reqInLvl) * 100));
-            const barLen = 15;
-            const filled = Math.round((Math.max(0, Math.min(1, curInLvl / reqInLvl))) * barLen);
-            const barVisual = `${C_CYAN}${'▰'.repeat(filled)}${C_GRAY}${'▱'.repeat(barLen - filled)}${R}`;
-            xpLine = `${C_PINK}XP       ${R} ${C_WHITE}${xp.toLocaleString('tr-TR')}${R} / ${nextLvl.xp.toLocaleString('tr-TR')}  ${C_CYAN}%${pct}${R}`;
-            barLine = `${barVisual}  ${C_GRAY}${remXp} XP kaldi${R}`;
-        } else {
-            xpLine = `${C_PINK}XP       ${R} ${C_WHITE}${xp.toLocaleString('tr-TR')}${R}  ${C_GOLD}MAX${R}`;
-            barLine = `${C_GOLD}▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰${R}  ${C_GOLD}%100${R}`;
-        }
-
-        ansiLines = [
-            `${C_CYAN}SEVIYE   ${R} ${C_WHITE}Lv. ${level}${R} • ${shortTitle}`,
-            `${C_GOLD}SIRALAMA ${R} ${C_WHITE}${rankStr}${R}`,
-            `${C_GREEN}CUZDAN   ${R} ${C_WHITE}${papel.toLocaleString('tr-TR')} Papel${R}  ${C_GRAY}(Harcanan: ${spentPapel.toLocaleString('tr-TR')})${R}`,
-            SEP,
-            xpLine,
-            barLine
-        ];
-        if (currentRoleId) extraFooterLines.push(`🏷️ <@&${currentRoleId}>`);
-        if (tempRolesText) extraFooterLines.push(tempRolesText);
-    } else if (activeTab === 'istatistik') {
-        const joinedTs = (memberObj && memberObj.joinedTimestamp) ? memberObj.joinedTimestamp : (uData.lastJoin || null);
-        const joinedStr = joinedTs ? new Date(joinedTs).toLocaleDateString('tr-TR') : 'Bilinmiyor';
-        const createdStr = targetUser.createdTimestamp ? new Date(targetUser.createdTimestamp).toLocaleDateString('tr-TR') : 'Bilinmiyor';
-        const ks = uData.kartopuStats || { atilan: 0, isabet: 0 };
-        const sicilStr = uData.sicilli ? `${C_RED}Sicilli${R}` : `${C_GREEN}Temiz${R}`;
-
-        ansiLines = [
-            `${C_CYAN}MESAJ    ${R} ${C_WHITE}${msgCount.toLocaleString('tr-TR')} mesaj${R}`,
-            `${C_GOLD}DAVET    ${R} ${C_WHITE}${totalInvites.toLocaleString('tr-TR')} davet${R}`,
-            `${C_PINK}KARTOPU  ${R} ${C_WHITE}${ks.atilan || 0} atis${R} • ${C_CYAN}${ks.isabet || 0} isabet${R}`,
-            SEP,
-            `${C_BLUE}KATILIM  ${R} ${joinedStr}  ${C_GRAY}(Hesap: ${createdStr})${R}`,
-            `${C_GREEN}SICIL    ${R} ${sicilStr}`
-        ];
-    } else if (activeTab === 'cekilis') {
-        const piyangoBilet = guildDb.piyango?.biletler?.[targetUser.id];
-        const biletStr = piyangoBilet
-            ? `${C_GREEN}Bilet #${typeof piyangoBilet === 'object' ? piyangoBilet.no : piyangoBilet}${R} ${C_GRAY}(2027)${R}`
-            : `${C_GRAY}Alinmadi (/piyango islem:al)${R}`;
-
-        ansiLines = [
-            `${C_GOLD}GALIBIYET${R} ${C_WHITE}${cekilisWins.toLocaleString('tr-TR')} cekilis${R}`,
-            `${C_GREEN}PAPEL    ${R} ${C_WHITE}${cekilisPapel.toLocaleString('tr-TR')} Papel${R}`,
-            `${C_CYAN}XP       ${R} ${C_WHITE}${cekilisXp.toLocaleString('tr-TR')} XP${R}`,
-            SEP,
-            `${C_PINK}PIYANGO  ${R} ${biletStr}`
-        ];
-        if (tempRolesText) extraFooterLines.push(tempRolesText);
+    // Dinamik vurgu rengi (Hex)
+    const levelHexes = ['#38bdf8', '#3b82f6', '#10b981', '#a855f7', '#f59e0b', '#ef4444', '#facc15', '#06b6d4'];
+    let accentHex = levelHexes[level] || '#38bdf8';
+    if (isOptedOut) {
+        accentHex = '#ef4444';
+    } else if (targetUser.accentColor) {
+        accentHex = '#' + targetUser.accentColor.toString(16).padStart(6, '0');
+    } else if (memberObj && memberObj.displayHexColor && memberObj.displayHexColor !== '#000000') {
+        accentHex = memberObj.displayHexColor;
     }
-
-    // Dinamik renk
-    const levelColors = [0x2b2d31, 0x3b82f6, 0x10b981, 0xa855f7, 0xf59e0b, 0xef4444, 0xfacc15, 0x06b6d4];
-    const memberAccent = (memberObj && memberObj.displayColor && memberObj.displayColor !== 0) ? memberObj.displayColor : null;
-    const userAccent = targetUser.accentColor || null;
-    const embedColor = isOptedOut ? 0xed4245 : (userAccent || memberAccent || levelColors[level] || 0x2b2d31);
 
     const displayName = memberObj ? memberObj.displayName : targetUser.displayName;
     const avatarUrl = (memberObj && memberObj.displayAvatarURL)
-        ? memberObj.displayAvatarURL({ dynamic: true, size: 256 })
-        : targetUser.displayAvatarURL({ dynamic: true, size: 256 });
-    const bannerUrl = typeof targetUser.bannerURL === 'function' ? targetUser.bannerURL({ size: 1024 }) : null;
+        ? memberObj.displayAvatarURL({ extension: 'png', size: 256, forceStatic: true })
+        : targetUser.displayAvatarURL({ extension: 'png', size: 256, forceStatic: true });
+    const bannerUrl = typeof targetUser.bannerURL === 'function'
+        ? targetUser.bannerURL({ extension: 'png', size: 1024, forceStatic: true })
+        : null;
 
-    let desc = '';
-    if (badges.length > 0) desc += `${badges.map(b => `\`${b}\``).join(' ')}\n`;
-    if (userBio) desc += `> *${userBio}*\n`;
-    desc += `\`\`\`ansi\n${ansiLines.join('\n')}\n\`\`\``;
-    if (extraFooterLines.length > 0) desc += `\n${extraFooterLines.join('\n')}`;
+    const joinedTs = (memberObj && memberObj.joinedTimestamp) ? memberObj.joinedTimestamp : (uData.lastJoin || null);
+    const joinedStr = joinedTs ? new Date(joinedTs).toLocaleDateString('tr-TR') : 'Bilinmiyor';
+    const createdStr = targetUser.createdTimestamp ? new Date(targetUser.createdTimestamp).toLocaleDateString('tr-TR') : 'Bilinmiyor';
+    const ks = uData.kartopuStats || { atilan: 0, isabet: 0 };
+    const rawPiyango = guildDb.piyango?.biletler?.[targetUser.id];
+    const piyangoBilet = rawPiyango ? (typeof rawPiyango === 'object' ? rawPiyango.no : rawPiyango) : null;
 
-    const embed = new EmbedBuilder()
-        .setAuthor({ name: `${displayName}  (@${targetUser.username})`, iconURL: avatarUrl })
-        .setColor(embedColor)
-        .setDescription(desc)
-        .setThumbnail(avatarUrl)
-        .setFooter({
-            text: `${guild.name} · ${activeTab === 'genel' ? 'Profil' : (activeTab === 'istatistik' ? 'İstatistik' : 'Çekiliş')}`,
-            iconURL: guild.iconURL({ dynamic: true }) || undefined
-        });
+    const pngBuffer = await renderProfileCardPNG({
+        displayName,
+        username: targetUser.username,
+        avatarUrl,
+        bannerUrl,
+        accentHex,
+        level,
+        title: shortTitle,
+        rankPos: rankPos || 0,
+        totalRanked: allUsers.length,
+        xp,
+        prevXp,
+        nextXp: nextLvl ? nextLvl.xp : xp,
+        isMaxLevel: !nextLvl,
+        isOptedOut,
+        papel,
+        spentPapel,
+        msgCount,
+        totalInvites,
+        cekilisWins,
+        cekilisPapel,
+        cekilisXp,
+        kartopuAtilan: ks.atilan || 0,
+        kartopuIsabet: ks.isabet || 0,
+        joinedStr,
+        createdStr,
+        sicilli: Boolean(uData.sicilli),
+        piyangoBilet,
+        bio: userBio,
+        badges,
+        guildName: guild.name,
+        activeTab
+    });
 
-    if (bannerUrl) embed.setImage(bannerUrl);
+    const attachment = new AttachmentBuilder(pngBuffer, { name: `profil-${activeTab}.png` });
 
-    const singleRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`btn_prof_tab_genel_${targetUser.id}`).setLabel('Genel').setStyle(activeTab === 'genel' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'genel'),
-        new ButtonBuilder().setCustomId(`btn_prof_tab_istatistik_${targetUser.id}`).setLabel('İstatistik').setStyle(activeTab === 'istatistik' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'istatistik'),
-        new ButtonBuilder().setCustomId(`btn_prof_tab_cekilis_${targetUser.id}`).setLabel('Çekiliş').setStyle(activeTab === 'cekilis' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'cekilis'),
-        new ButtonBuilder().setCustomId(`btn_prof_bio_${targetUser.id}`).setLabel('Biyo').setEmoji('✏️').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Market').setEmoji('🏪').setStyle(ButtonStyle.Success)
+    const tabRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`btn_prof_tab_genel_${targetUser.id}`).setLabel('Genel').setEmoji('👤').setStyle(activeTab === 'genel' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'genel'),
+        new ButtonBuilder().setCustomId(`btn_prof_tab_istatistik_${targetUser.id}`).setLabel('İstatistik').setEmoji('📊').setStyle(activeTab === 'istatistik' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'istatistik'),
+        new ButtonBuilder().setCustomId(`btn_prof_tab_cekilis_${targetUser.id}`).setLabel('Çekiliş').setEmoji('🎉').setStyle(activeTab === 'cekilis' ? ButtonStyle.Primary : ButtonStyle.Secondary).setDisabled(activeTab === 'cekilis'),
+        new ButtonBuilder().setCustomId(`btn_profile_refresh_${targetUser.id}_${activeTab}`).setEmoji('🔄').setStyle(ButtonStyle.Secondary)
     );
 
-    return { embeds: [embed], components: [singleRow], ephemeral: true };
+    const actionRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Market').setEmoji('🏪').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`btn_prof_bio_${targetUser.id}`).setLabel('Biyografi').setEmoji('✏️').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Bilgi').setEmoji('ℹ️').setStyle(ButtonStyle.Secondary),
+        isOptedOut
+            ? new ButtonBuilder().setCustomId('btn_toggle_user_xp').setLabel('XP Aç').setStyle(ButtonStyle.Success)
+            : new ButtonBuilder().setCustomId('btn_toggle_user_xp').setLabel('XP Kapat').setStyle(ButtonStyle.Danger)
+    );
+
+    return { content: '', embeds: [], attachments: [], files: [attachment], components: [tabRow, actionRow], ephemeral: true };
 }
 
 function buildLeaderboardView(guild, guildDb, type = 'xp', targetUserId = null) {
@@ -4830,7 +4785,7 @@ client.on('interactionCreate', async interaction => {
                     interaction.guild.members.fetch(rawTarget.id).catch(() => interaction.guild.members.cache.get(rawTarget.id) || null)
                 ]);
                 ensureGuildDB(db, guildId);
-                return interaction.editReply(buildUserProfileCard(targetUser, interaction.guild, db[guildId], 'genel', targetMember));
+                return interaction.editReply(await buildUserProfileCard(targetUser, interaction.guild, db[guildId], 'genel', targetMember));
             }
 
             if (commandName === 'siralama' || commandName === 'top') {
@@ -7520,8 +7475,11 @@ client.on('interactionCreate', async interaction => {
 
             // --- PROFİL VE MARKET BUTONLARI ---
             if (customId === 'btn_market_my_profile') {
+                await interaction.deferReply({ ephemeral: true }).catch(() => { });
                 ensureGuildDB(db, guildId);
-                return interaction.reply(buildUserProfileCard(interaction.user, interaction.guild, db[guildId])).catch(() => { });
+                const fullUser = await interaction.user.fetch(true).catch(() => interaction.user);
+                const card = await buildUserProfileCard(fullUser, interaction.guild, db[guildId], 'genel', interaction.member);
+                return interaction.editReply(card).catch(() => { });
             }
 
             if (customId === 'btn_open_market_view') {
@@ -7648,6 +7606,7 @@ client.on('interactionCreate', async interaction => {
             }
 
             if (customId.startsWith('btn_prof_tab_')) {
+                await interaction.deferUpdate().catch(() => { });
                 ensureGuildDB(db, guildId);
                 const rest = customId.replace('btn_prof_tab_', '');
                 const sepIdx = rest.indexOf('_');
@@ -7656,7 +7615,8 @@ client.on('interactionCreate', async interaction => {
                 const rawUser = client.users.cache.get(targetUid) || await client.users.fetch(targetUid).catch(() => interaction.user);
                 const targetUser = await rawUser.fetch(true).catch(() => rawUser);
                 const targetMember = interaction.guild.members.cache.get(targetUser.id) || await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-                return interaction.update(buildUserProfileCard(targetUser, interaction.guild, db[guildId], tabName, targetMember)).catch(() => { });
+                const card = await buildUserProfileCard(targetUser, interaction.guild, db[guildId], tabName, targetMember);
+                return interaction.editReply(card).catch(() => { });
             }
 
             if (customId.startsWith('btn_prof_bio_')) {
@@ -7682,6 +7642,7 @@ client.on('interactionCreate', async interaction => {
             }
 
             if (customId.startsWith('btn_profile_refresh_')) {
+                await interaction.deferUpdate().catch(() => { });
                 ensureGuildDB(db, guildId);
                 const rest = customId.replace('btn_profile_refresh_', '');
                 const parts = rest.split('_');
@@ -7690,7 +7651,8 @@ client.on('interactionCreate', async interaction => {
                 const rawUser = client.users.cache.get(targetUid) || await client.users.fetch(targetUid).catch(() => interaction.user);
                 const targetUser = await rawUser.fetch(true).catch(() => rawUser);
                 const targetMember = interaction.guild.members.cache.get(targetUser.id) || await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-                return interaction.update(buildUserProfileCard(targetUser, interaction.guild, db[guildId], activeTab, targetMember)).catch(() => { });
+                const card = await buildUserProfileCard(targetUser, interaction.guild, db[guildId], activeTab, targetMember);
+                return interaction.editReply(card).catch(() => { });
             }
 
             // --- LİDERLİK TABLOSU (SIRALAMA) BUTONLARI ---
@@ -7762,7 +7724,10 @@ client.on('interactionCreate', async interaction => {
                         }
                     }
                     saveDB(db);
-                    return interaction.update(buildUserProfileCard(interaction.user, interaction.guild, db[guildId])).catch(() => { });
+                    await interaction.deferUpdate().catch(() => { });
+                    const fullUser = await interaction.user.fetch(true).catch(() => interaction.user);
+                    const card = await buildUserProfileCard(fullUser, interaction.guild, db[guildId], 'genel', interaction.member);
+                    return interaction.editReply(card).catch(() => { });
                 } else {
                     // Kullanıcı seviye sistemine geri katılıyor
                     uData.xpDisabled = false;
@@ -7773,7 +7738,10 @@ client.on('interactionCreate', async interaction => {
                         await interaction.member.roles.add(targetRoleId).catch(() => { });
                     }
                     saveDB(db);
-                    return interaction.update(buildUserProfileCard(interaction.user, interaction.guild, db[guildId])).catch(() => { });
+                    await interaction.deferUpdate().catch(() => { });
+                    const fullUser = await interaction.user.fetch(true).catch(() => interaction.user);
+                    const card = await buildUserProfileCard(fullUser, interaction.guild, db[guildId], 'genel', interaction.member);
+                    return interaction.editReply(card).catch(() => { });
                 }
             }
 
