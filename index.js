@@ -31,6 +31,29 @@ const {
 const ffmpegPath = require('ffmpeg-static');
 require('dotenv').config();
 
+// Modüler Sistem İçe Aktarımları (src/)
+const {
+    BOT_VERSION, SUPER_OWNER_ID, ALLOWED_GUILDS, PUBLIC_COMMANDS,
+    XP_LEVELS, calculateLevel, getNextLevelInfo, makeProgressBar,
+    formatDurationLabel, formatDurationRemaining
+} = require('./src/config');
+const {
+    setLogger: setDBLogger, getDB, saveDB, initMongoDB,
+    flushMongoBeforeShutdown, isMongoConnected, ensureGuildDB
+} = require('./src/db');
+const {
+    activeBlackjackGames, createBlackjackDeck, calculateHand,
+    formatBlackjackHand, buildBlackjackEmbed, buildBlackjackButtons,
+    resolveBlackjackDealer
+} = require('./src/systems/blackjack');
+const {
+    kufurTespitEt, otoCevaplar, allowedLinkDomains, isForbiddenLink
+} = require('./src/systems/moderation');
+const {
+    getYilbasiAgacData, ETKINLIK_ROLLER_CONFIG, buildEtkinlikRolePanel
+} = require('./src/systems/events2027');
+const { getSlashCommands } = require('./src/commands/definitions');
+
 // Canlı Durum ve Tanı Kayıtları
 const liveLogs = [];
 function addLiveLog(msg) {
@@ -39,6 +62,7 @@ function addLiveLog(msg) {
     if (liveLogs.length > 250) liveLogs.shift();
     console.log(`[BOT DIAGNOSTIC] ${msg}`);
 }
+setDBLogger(addLiveLog);
 
 // Discord /gateway/bot REST 429 rate limit atlatıcı (Bulut sunucuların askıda kalmasını engeller)
 try {
@@ -253,11 +277,11 @@ const server = http.createServer((req, res) => {
     const wsText = wsStatusMap[wsCode] || (wsCode !== null ? `Kod: ${wsCode}` : 'Bilinmiyor');
 
     const statusData = {
-        versiyon: 'v2.1.18',
+        versiyon: BOT_VERSION,
         durum: isBotReady ? 'ONLINE (Çevrimiçi)' : 'BEKLENİYOR / KESİK',
         botIsmi: client && client.user ? client.user.tag : 'Giriş Yapılmadı',
         discordWebsocketDurumu: wsText,
-        mongoDurumu: isMongoConnected ? 'BAĞLI (MongoDB Atlas Bulut)' : 'YEREL (JSON Fallback)',
+        mongoDurumu: isMongoConnected() ? 'BAĞLI (MongoDB Atlas — Çok Koleksiyonlu Atomik)' : 'YEREL (JSON Fallback)',
         tokenTanimliMi: Boolean(process.env.TOKEN),
         aktifRadyolar: Array.from(radioPlayers.entries()).map(([gid, r]) => ({
             guildId: gid,
@@ -320,102 +344,22 @@ client.rest.on('invalidRequestWarning', info => {
     addLiveLog(`⚠️ [REST GEÇERSİZ İSTEK]: Kalan hak: ${info.remainingTime}ms, Sayaç: ${info.count}`);
 });
 
-// ============================================================================
-// MONGODB ATLAS BULUT VERİTABANI VE YEREL ÖNBELLEK SİSTEMİ
-// ============================================================================
-const { MongoClient } = require('mongodb');
-const MONGO_URI = process.env.MONGO_URI || 'mongodb+srv://myk33glstn_db_user:ZiggXTF2FK7FUtUv@cluster0.n8kybmj.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0';
-
-let mongoClient = null;
-let mongoCollection = null;
-let isMongoConnected = false;
-
-const dbPath = './database.json';
-if (!fs.existsSync(dbPath)) fs.writeFileSync(dbPath, JSON.stringify({}));
-
-let memoryDB = {};
-try {
-    memoryDB = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
-} catch (e) {
-    memoryDB = {};
-}
-
-const getDB = () => memoryDB;
-
-let mongoSyncTimeout = null;
-async function pushToMongo(data) {
-    if (!isMongoConnected || !mongoCollection) return;
-    try {
-        await mongoCollection.updateOne(
-            { _id: 'server_database' },
-            { $set: { data: data, updatedAt: new Date() } },
-            { upsert: true }
-        );
-    } catch (err) {
-        addLiveLog(`[MONGODB KAYIT HATASI]: ${err.message}`);
-    }
-}
-
-const saveDB = (data) => {
-    memoryDB = data;
-    try {
-        fs.writeFileSync(dbPath, JSON.stringify(data, null, 4));
-    } catch (e) { }
-
-    if (mongoSyncTimeout) clearTimeout(mongoSyncTimeout);
-    mongoSyncTimeout = setTimeout(() => {
-        pushToMongo(memoryDB);
-    }, 1000);
-};
-
-async function initMongoDB() {
-    try {
-        addLiveLog('MongoDB Atlas bağlantısı kuruluyor...');
-        mongoClient = new MongoClient(MONGO_URI);
-        await mongoClient.connect();
-        const db = mongoClient.db('memur_husnu');
-        mongoCollection = db.collection('bot_data');
-        isMongoConnected = true;
-        addLiveLog('✅ [MONGODB]: Atlas bulut veritabanına başarıyla bağlanıldı!');
-
-        const remoteDoc = await mongoCollection.findOne({ _id: 'server_database' });
-        if (remoteDoc && remoteDoc.data && Object.keys(remoteDoc.data).length > 0) {
-            memoryDB = remoteDoc.data;
-            try {
-                fs.writeFileSync(dbPath, JSON.stringify(memoryDB, null, 4));
-            } catch (e) { }
-            addLiveLog('✅ [MONGODB]: Buluttaki güncel veriler (XP, Papel, Roller) yerel hafızaya aktarıldı.');
-        } else {
-            await pushToMongo(memoryDB);
-            addLiveLog('✅ [MONGODB]: İlk kurulum - Mevcut veriler MongoDB bulutuna yüklendi.');
-        }
-    } catch (err) {
-        isMongoConnected = false;
-        addLiveLog(`⚠️ [MONGODB BAĞLANTI HATASI]: ${err.message} (15 sn sonra tekrar denenecek)`);
-        setTimeout(initMongoDB, 15000);
-    }
-}
-
 // Graceful Shutdown (Render yeniden başlatmalarında veya kapanırken verilerin eksiksiz MongoDB'ye kaydedilmesi)
 let isShuttingDown = false;
 async function handleShutdown(signal) {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    addLiveLog(`[SHUTDOWN] ${signal} sinyali alındı. Veriler buluta aktarılıyor...`);
+    addLiveLog(`[SHUTDOWN] ${signal} sinyali alındı. Değişen veriler atomik olarak buluta aktarılıyor...`);
     for (const guildId of Array.from(radioPlayers.keys())) {
         try { stopRadio(guildId); } catch (e) { }
     }
-    if (mongoSyncTimeout) {
-        clearTimeout(mongoSyncTimeout);
-        mongoSyncTimeout = null;
-    }
-    if (isMongoConnected && mongoCollection) {
-        try {
-            await pushToMongo(memoryDB);
-            addLiveLog('✅ [SHUTDOWN] Tüm veriler başarıyla MongoDB Atlas bulutuna kaydedildi.');
-        } catch (e) {
-            console.error('[SHUTDOWN] Hata:', e.message);
+    try {
+        await flushMongoBeforeShutdown();
+        if (isMongoConnected()) {
+            addLiveLog('✅ [SHUTDOWN] Tüm güncel veriler MongoDB Atlas koleksiyonlarına kaydedildi.');
         }
+    } catch (e) {
+        console.error('[SHUTDOWN] Hata:', e.message);
     }
     process.exit(0);
 }
@@ -430,42 +374,6 @@ const voiceTimerMap = new Map();
 const vcCooldownMap = new Map();
 const renameCooldownMap = new Map();
 const nukeTracker = new Map();
-
-function ensureGuildDB(db, guildId) {
-    if (!db[guildId]) db[guildId] = {};
-    if (!db[guildId].users) db[guildId].users = {};
-    if (!db[guildId].tempRooms) db[guildId].tempRooms = {};
-    if (!db[guildId].tickets) db[guildId].tickets = {};
-    if (!db[guildId].ticketPanels) db[guildId].ticketPanels = {};
-    if (!db[guildId].trackers) db[guildId].trackers = [];
-    if (!db[guildId].customKufurler) db[guildId].customKufurler = [];
-    if (!Array.isArray(db[guildId].botWhitelist)) db[guildId].botWhitelist = [];
-    if (db[guildId].antiBot === undefined) db[guildId].antiBot = true;
-    if (db[guildId].antiNuke === undefined) db[guildId].antiNuke = true;
-    if (db[guildId].antiRaid === undefined) db[guildId].antiRaid = true;
-    if (db[guildId].altYetkiliRol === undefined) db[guildId].altYetkiliRol = null;
-    if (db[guildId].ustYetkiliRol === undefined) db[guildId].ustYetkiliRol = null;
-    if (!db[guildId].levelRoles) db[guildId].levelRoles = {};
-    if (!Array.isArray(db[guildId].marketRoles)) db[guildId].marketRoles = [];
-    if (!Array.isArray(db[guildId].tempUserRoles)) db[guildId].tempUserRoles = [];
-    if (!db[guildId].giveaways) db[guildId].giveaways = {};
-    if (!db[guildId].buttonRoles) db[guildId].buttonRoles = {};
-    if (db[guildId].xpEnabled === undefined) db[guildId].xpEnabled = true;
-    if (db[guildId].gamesEnabled === undefined) db[guildId].gamesEnabled = true;
-    if (db[guildId].otoRol === undefined) db[guildId].otoRol = null;
-    if (db[guildId].oneriKanal === undefined) db[guildId].oneriKanal = null;
-    if (!db[guildId].yilbasiAgac) db[guildId].yilbasiAgac = { level: 1, exp: 0, totalGelistirme: 0 };
-    if (!db[guildId].piyango) db[guildId].piyango = { aktif: true, biletFiyati: 100, biletler: {} };
-    if (!Array.isArray(db[guildId].etkinlikRolSahipleri)) db[guildId].etkinlikRolSahipleri = [];
-    if (db[guildId].doubleXpUntil === undefined) db[guildId].doubleXpUntil = 0;
-    if (db[guildId].kickKanal && !db[guildId].duyuruKanal) {
-        db[guildId].duyuruKanal = db[guildId].kickKanal;
-        delete db[guildId].kickKanal;
-    }
-    if (db[guildId].kickBot) {
-        delete db[guildId].kickBot;
-    }
-}
 
 // ============================================================================
 // 7/24 KESİNTİSİZ CANLI TÜRKÇE RADYO SİSTEMİ (MÜZİK & HABER KATEGORİLERİ)
@@ -1008,207 +916,7 @@ async function fetchAllMessages(channel, maxMessages = 1000) {
     return allMessages.reverse();
 }
 
-// ============================================================================
-// XP VE PAPEL (EKONOMİ) SİSTEMİ ALTYAPISI
-// ============================================================================
-const XP_LEVELS = [
-    { level: 1, xp: 50000, title: 'Çaylak (Seviye 1)' },
-    { level: 2, xp: 150000, title: 'Gezgin (Seviye 2)' },
-    { level: 3, xp: 400000, title: 'Kıdemli (Seviye 3)' },
-    { level: 4, xp: 900000, title: 'Usta (Seviye 4)' },
-    { level: 5, xp: 1600000, title: 'Şampiyon (Seviye 5)' },
-    { level: 6, xp: 2300000, title: 'Efsane (Seviye 6)' },
-    { level: 7, xp: 3000000, title: 'Hükümdar (Seviye 7 - Maksimum)' }
-];
-
-function calculateLevel(xp) {
-    let currentLevel = 0;
-    for (let i = XP_LEVELS.length - 1; i >= 0; i--) {
-        if (xp >= XP_LEVELS[i].xp) {
-            currentLevel = XP_LEVELS[i].level;
-            break;
-        }
-    }
-    return currentLevel;
-}
-
-function getNextLevelInfo(xp) {
-    for (const lvl of XP_LEVELS) {
-        if (xp < lvl.xp) {
-            return lvl;
-        }
-    }
-    return null;
-}
-
-function makeProgressBar(current, target, size = 12) {
-    if (target <= 0) return `\`${'█'.repeat(size)}\``;
-    const percentage = Math.min(Math.max(current / target, 0), 1);
-    const filled = Math.round(size * percentage);
-    const empty = size - filled;
-    return `\`${'█'.repeat(filled)}${'░'.repeat(empty)}\``;
-}
-
-function formatDurationLabel(days) {
-    if (!days || days <= 0) return 'Kalıcı';
-    if (days === 7) return '<1 hafta>';
-    if (days === 14) return '<2 hafta>';
-    if (days === 30) return '<aylık>';
-    return `<${days} gün>`;
-}
-
-function formatDurationRemaining(ms) {
-    if (ms <= 0) return 'Süresi doldu';
-    const totalMinutes = Math.floor(ms / (1000 * 60));
-    const totalHours = Math.floor(totalMinutes / 60);
-    const days = Math.floor(totalHours / 24);
-    const hours = totalHours % 24;
-    const mins = totalMinutes % 60;
-    if (days > 0) return `${days} gün ${hours} saat`;
-    if (hours > 0) return `${hours} saat ${mins} dakika`;
-    return `${mins} dakika`;
-}
-
-// ============================================================================
-// BLACKJACK (21) OYUN MOTORU VE KART YAPISI
-// ============================================================================
-const activeBlackjackGames = new Map();
-
-const BJ_SUITS = ['♠️', '♥️', '♦️', '♣️'];
-const BJ_VALUES = [
-    { name: '2', val: 2 },
-    { name: '3', val: 3 },
-    { name: '4', val: 4 },
-    { name: '5', val: 5 },
-    { name: '6', val: 6 },
-    { name: '7', val: 7 },
-    { name: '8', val: 8 },
-    { name: '9', val: 9 },
-    { name: '10', val: 10 },
-    { name: 'J', val: 10 },
-    { name: 'Q', val: 10 },
-    { name: 'K', val: 10 },
-    { name: 'A', val: 11 }
-];
-
-function createBlackjackDeck() {
-    const deck = [];
-    for (const suit of BJ_SUITS) {
-        for (const v of BJ_VALUES) {
-            deck.push({ suit, name: v.name, val: v.val, label: `${suit} ${v.name}` });
-        }
-    }
-    for (let i = deck.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [deck[i], deck[j]] = [deck[j], deck[i]];
-    }
-    return deck;
-}
-
-function calculateHand(cards) {
-    let sum = 0;
-    let aceCount = 0;
-    for (const c of cards) {
-        sum += c.val;
-        if (c.name === 'A') aceCount++;
-    }
-    while (sum > 21 && aceCount > 0) {
-        sum -= 10;
-        aceCount--;
-    }
-    return sum;
-}
-
-function formatBlackjackHand(cards, hideSecond = false) {
-    if (hideSecond) {
-        return `\`${cards[0].label}\` \`🂠 [Gizli Kart]\``;
-    }
-    return cards.map(c => `\`${c.label}\``).join(' ');
-}
-
-function buildBlackjackEmbed(game, statusText, isEnded = false, color = 0x5865F2) {
-    const pTotal = calculateHand(game.playerCards);
-    const dTotal = isEnded ? calculateHand(game.dealerCards) : null;
-    const dHandStr = formatBlackjackHand(game.dealerCards, !isEnded);
-
-    const embed = new EmbedBuilder()
-        .setTitle('🃏 Blackjack (21) Masası')
-        .setColor(color)
-        .addFields(
-            {
-                name: `🤖 Krupiye (Bot) ${isEnded ? `[${dTotal}]` : ''}`,
-                value: dHandStr,
-                inline: false
-            },
-            {
-                name: `👤 ${game.userTag} [${pTotal}]`,
-                value: formatBlackjackHand(game.playerCards),
-                inline: false
-            }
-        )
-        .setFooter({ text: `Bahis: ${game.bet.toLocaleString('tr-TR')} Papel • Memur Hüsnü Casino` })
-        .setTimestamp();
-
-    if (statusText) {
-        embed.setDescription(statusText);
-    }
-    return embed;
-}
-
-function buildBlackjackButtons(canDouble = false) {
-    const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setCustomId('btn_bj_hit')
-            .setLabel('Kart Çek (Hit)')
-            .setEmoji('🃏')
-            .setStyle(ButtonStyle.Primary),
-        new ButtonBuilder()
-            .setCustomId('btn_bj_stand')
-            .setLabel('Kal (Stand)')
-            .setEmoji('🛑')
-            .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-            .setCustomId('btn_bj_double')
-            .setLabel('İkiye Katla (2x)')
-            .setEmoji('✖️')
-            .setStyle(ButtonStyle.Success)
-            .setDisabled(!canDouble)
-    );
-    return [row];
-}
-
-function resolveBlackjackDealer(game, db, guildId, uData) {
-    while (calculateHand(game.dealerCards) < 17) {
-        game.dealerCards.push(game.deck.pop());
-    }
-
-    const pTotal = calculateHand(game.playerCards);
-    const dTotal = calculateHand(game.dealerCards);
-
-    let statusText = '';
-    let color = 0x57F287;
-    if (dTotal > 21) {
-        const win = game.bet * 2;
-        uData.papel += win;
-        statusText = `🎉 **TEBRİKLER, KAZANDINIZ!**\nKrupiye 21'i aştı ve battı (${dTotal})!\n💵 Kazanç: **+${game.bet.toLocaleString('tr-TR')} Papel**\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
-        color = 0x57F287;
-    } else if (pTotal > dTotal) {
-        const win = game.bet * 2;
-        uData.papel += win;
-        statusText = `🎉 **TEBRİKLER, KAZANDINIZ!**\nEliniz (${pTotal}) krupiyeden (${dTotal}) daha yüksek!\n💵 Kazanç: **+${game.bet.toLocaleString('tr-TR')} Papel**\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
-        color = 0x57F287;
-    } else if (dTotal > pTotal) {
-        statusText = `💀 **KAYBETTİNİZ!**\nKrupiyenin eli (${dTotal}) sizinkinden (${pTotal}) yüksek.\n💸 Kayıp: **-${game.bet.toLocaleString('tr-TR')} Papel**\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
-        color = 0xED4245;
-    } else {
-        uData.papel += game.bet;
-        statusText = `🤝 **BERABERE (PUSH)!**\nPuanlar eşit (${pTotal} - ${dTotal}). Bahsiniz iade edildi.\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
-        color = 0x95A5A6;
-    }
-
-    saveDB(db);
-    return { embed: buildBlackjackEmbed(game, statusText, true, color) };
-}
+// (XP/Seviye yardımcıları ve Blackjack motoru ./src/config.js & ./src/systems/blackjack.js üzerinden yüklendi)
 
 const voiceSecondsMap = new Map();
 
@@ -1311,121 +1019,7 @@ setInterval(async () => {
     if (dbUpdated) saveDB(db);
 }, 30000);
 
-// ============================================================================
-// GELİŞMİŞ KÜFÜR VE ARGO TESPİT MOTORU (ANTI-BYPASS & BAĞLAM KORUMALI)
-// ============================================================================
-function kufurTespitEt(metin, customList = []) {
-    if (!metin) return false;
-
-    // 0. Görünmez Unicode, Zero-Width boşluklar ve Zalgo aksanlarını temizle (a\u200Bm\u200Bk bypass engeli)
-    const cleanMetin = metin
-        .replace(/[\u200B-\u200D\uFEFF\u2060\u200E\u200F\u00AD\u034F\u115F\u1160\u17B4\u17B5\u3164\uFFA0]/g, '')
-        .normalize('NFKD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/<@!?\d+>|<@&\d+>|<#\d+>|<a?:\w+:\d+>/g, ' ');
-
-    let text = cleanMetin.toLocaleLowerCase('tr-TR');
-
-    const charMap = {
-        '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '6': 'b', '7': 't', '8': 'b', '9': 'g',
-        '@': 'a', '$': 's', '!': 'i', '¡': 'i', '|': 'i', '+': 't', '€': 'e', '£': 'e',
-        'ç': 'c', 'ğ': 'g', 'ı': 'i', 'ö': 'o', 'ş': 's', 'ü': 'u', 'â': 'a', 'î': 'i', 'û': 'u',
-        'q': 'k', 'w': 'v', 'x': 'ks'
-    };
-
-    let normText = '';
-    for (let char of text) {
-        normText += charMap[char] ? charMap[char] : char;
-    }
-
-    // 1. Noktalama, alt çizgi ve özel sembolleri temizleyip kelime ayrıştırma (a.m.k, s_i_k, o.ç, a*q)
-    const cleanPunctuation = normText.replace(/[\._\-\*\~\,\;\:\/\\\|\(\)\[\]\{\}\<\>\+\=\?\^\#\$\%\&\!\@]/g, ' ');
-    const dedupedPunct = cleanPunctuation.replace(/(.)\1+/g, '$1');
-    const wordsOnly = dedupedPunct.replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
-    const wordsArray = wordsOnly.split(' ');
-    const strippedText = normText.replace(/(.)\1+/g, '$1').replace(/[^a-z]/g, '');
-
-    // Harfler arasına nokta/boşluk/çizgi konularak yapılan bypass girişimlerini yakalama
-    const bypassRegex = /(?:^|[\s\W_])([a4@][\s\W_]*[m][\s\W_]*[kqv]|[a4@][\s\W_]*[kq]|[o0][\s\W_]*[cç]|[p][\s\W_]*[i1!][\s\W_]*[cç]|[s5$][\s\W_]*[i1!][\s\W_]*[k]|[s5$][\s\W_]*[g]|[m][\s\W_]*[kq])(?:[\s\W_]|$)/i;
-    if (bypassRegex.test(normText)) return true;
-
-    // Özel O.Ç kısaltması ve O Çocuğu kombinasyonu
-    const oCocuguRegex = /(?:^|[\s\W_])o[\s\._\-\*]*[cç]o[cç]u(?:[gğk][uü]?)?(?:[\s\W_]|$)/i;
-    if (oCocuguRegex.test(normText)) return true;
-
-    // Sunucuya özel yasaklı kelimeler kontrolü
-    if (Array.isArray(customList) && customList.length > 0) {
-        for (let custom of customList) {
-            const cleanCustom = custom.toLowerCase().trim();
-            if (wordsArray.includes(cleanCustom) || strippedText.includes(cleanCustom)) return true;
-        }
-    }
-
-    // Doğrudan kelime bazlı küfürler (Masum kelimeler: top, amin, sulan, anan buradan çıkartıldı)
-    const kelimeBazliKufurler = [
-        'amk', 'amc', 'amq', 'aq', 'oc', 'oç', 'pic', 'piç', 'sik', 'sg', 'mk', 'mq',
-        'got', 'göt', 'amcik', 'amck', 'amcuk',
-        'siki', 'sikim', 'sikin', 'sikis', 'siker', 'sikerim', 'sikeyim', 'sikik', 'siktir', 'sktr', 'siktin', 'sokuk', 'sokarim', 'sokam',
-        'siktimin', 'siktigimin',
-        'yarak', 'yarrak', 'yarag', 'yarrag', 'yarram', 'yaraam',
-        'orspu', 'orospu', 'oruspu', 'orosbu', 'orusbu',
-        'pezevenk', 'pezeveng', 'pzvnk', 'gavat', 'kaltak', 'kahpe', 'kahbe', 'kancik', 'kevase', 'kaltag',
-        'ibne', 'ipne', 'puşt', 'pust', 'yavsak', 'yavşak', 'gotten', 'gotveren', 'götveren', 'gotlek', 'götlek',
-        'dalyarak', 'dalyarrak', 'malafat', 'taşak', 'tasak', 'tassak', 'daşak', 'dasak', 'dassak',
-        'angut', 'lavuk', 'zibidi', 'haysiyetsiz', 'serefsiz', 'şerefsiz', 'namussuz', 'itoglu', 'kopekoglu',
-        'amguard'
-    ];
-
-    for (let word of wordsArray) {
-        if (kelimeBazliKufurler.includes(word)) return true;
-        if (/^(siktir|sikis|siker|sikey|sikim|orospu|oruspu|pezevenk|yavsak|amcik|yarrak|yarak|gotveren|kahpe|kaltak|siktimin|siktigimin)/.test(word)) {
-            return true;
-        }
-    }
-
-    // Aileye ve Şahsa Yönelik Ağır Hakaret & Küfür Kombinasyonları
-    const aileveSahisKufurleri = [
-        /anan[ıi]?n?\s*(am[ıi]|sik|got|bac|sülale|ecdad|avrad|avrat|mezari)/i,
-        /anan[ıi]\s*(sike|sikt|sok|sik|ye)/i,
-        /bac[ıi]n[ıi]\s*(sike|sikt|sok|sik)/i,
-        /s[uü]l[aâ]len[ıi]\s*(sike|sikt|sok|sik)/i,
-        /ecdad[ıi]n[ıi]\s*(sike|sikt|sok|sik)/i,
-        /avrad[ıi]n[ıi]\s*(sike|sikt|sok|sik)/i,
-        /am[ıi]na\s*(koy|sok|cak|yag|soki|kor|kod|koyd)/i,
-        /am\s*(feryad|guard|hosaf)/i,
-        /d[oö]l\s*israf/i,
-        /am[ıi]n[ıi]\s*(sik|sok|des)/i,
-        /g[oö]t[uü]n[eü]\s*(koy|sok|gir)/i
-    ];
-
-    for (let reg of aileveSahisKufurleri) {
-        if (reg.test(normText)) return true;
-    }
-
-    const agirKombinasyonlar = [
-        'orospu', 'oruspu', 'orosbu', 'pezevenk', 'pezeveng', 'siktir', 'sikerim', 'sikeyim', 'sikis',
-        'amcik', 'aminakoy', 'aminasok', 'aminisik', 'ananisik', 'ananisikeyim', 'bacinisik', 'sulalenisik',
-        'yarrak', 'yarram', 'dalyarak', 'gotveren', 'gotten', 'yavsak', 'kahpe', 'kaltak', 'gavat', 'orcocu', 'orospucocu',
-        'amkoyim', 'amkoyayim', 'dolisrafi', 'gotlek', 'amguard'
-    ];
-
-    for (let agir of agirKombinasyonlar) {
-        if (strippedText.includes(agir)) return true;
-    }
-
-    return false;
-}
-
-const otoCevaplar = [
-    { tetikleyiciler: ["sa", "s.a", "selam", "selamun aleyküm", "sea", "selamın aleyküm"], cevaplar: ["Aleykümselam, hoş geldin.", "Selam, hoş geldin."], etiketle: true, tamKelime: true },
-    { tetikleyiciler: ["günaydın", "gunaydin", "hayırlı sabahlar"], cevaplar: ["Günaydın, iyi günler.", "Günaydın, hoş geldin."], etiketle: true, tamKelime: false },
-    { tetikleyiciler: ["iyi geceler", "iyi akşamlar", "iyi aksamlar", "hayırlı geceler"], cevaplar: ["İyi geceler.", "İyi akşamlar."], etiketle: false, tamKelime: false },
-    { tetikleyiciler: ["hg", "hoş geldin", "hoşgeldin"], cevaplar: ["Hoş bulduk, teşekkürler.", "Teşekkür ederim."], etiketle: true, tamKelime: true },
-    { tetikleyiciler: ["bb", "görüşürüz", "gorusuruz", "ben kaçar", "çıkıyorum", "allaha emanet", "baybay"], cevaplar: ["Görüşmek üzere.", "Güle güle, yine bekleriz."], etiketle: false, tamKelime: true },
-    { tetikleyiciler: ["nasılsın", "naber", "nasilsin", "ne haber", "napıyorsun", "nabıyon"], cevaplar: ["İyiyim, teşekkürler. Sen nasılsın?", "Her şey yolunda, teşekkürler."], etiketle: true, tamKelime: true },
-    { tetikleyiciler: ["teşekkürler", "sağ ol", "sağol", "eyvallah", "teşekkür ederim", "eyv"], cevaplar: ["Rica ederim.", "Ne demek, her zaman."], etiketle: true, tamKelime: true },
-    { tetikleyiciler: ["lan", "sus", "kes", "aptal", "mal", "salak"], cevaplar: ["Lütfen üslubumuza dikkat edelim.", "Birbirimize karşı daha saygılı olalım."], etiketle: true, tamKelime: true }
-];
+// (Küfür tespit motoru ve oto-cevap listesi ./src/systems/moderation.js üzerinden yüklendi)
 
 // Denetim Kaydından (Audit Log) İşlemi Yapan Yetkiliyi Bulma Fonksiyonu
 async function getAuditExecutor(guild, actionType, targetId = null) {
@@ -1626,75 +1220,7 @@ async function handleProfanity(message, db, guildId) {
     }
 }
 
-// ============================================================================
-// GELİŞMİŞ REKLAM & LİNK KORUMASI (BEYAZ LİSTE, GİZLİ LİNK & DAVET İSTİSNASI)
-// ============================================================================
-const allowedLinkDomains = [
-    'youtube.com', 'youtu.be', 'twitch.tv', 'kick.com', 'kick.gg', 'spotify.com',
-    'discord.com', 'discordapp.com', 'tenor.com', 'giphy.com', 'github.com',
-    'instagram.com', 'twitter.com', 'x.com', 'tiktok.com'
-];
-
-// Link beyaz listesine alınan özel kanallar (MARTIANS #yayın-kesi̇tleri̇)
-const KICK_LINK_WHITELIST_CHANNELS = new Set(['1538930274555924570']);
-
-function isForbiddenLink(content, guildInvites = [], channelId = null) {
-    if (!content) return false;
-    let clean = content;
-
-    // #yayın-kesi̇tleri̇ gibi beyaz listedeki kanallarda Kick linkleri (https:// olsa da olmasa da) serbesttir
-    const isKickWhitelistedChannel = Boolean(channelId && KICK_LINK_WHITELIST_CHANNELS.has(channelId));
-    if (isKickWhitelistedChannel) {
-        clean = clean.replace(/(?:https?:\/\/)?(?:www\.|clips\.|files\.|stream\.)?kick\.(?:com|gg)(?:\/[^\s]*)?/gi, '');
-    }
-
-    // 1. Standart URL Tespiti
-    const urlPattern = /(https?:\/\/[^\s]+|discord\.gg\/[^\s]+)/gi;
-    const matches = clean.match(urlPattern) || [];
-
-    for (let u of matches) {
-        let full = u.startsWith('http') ? u : 'https://' + u;
-        try {
-            const parsed = new URL(full);
-            const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
-
-            // Discord Davet Linki Kontrolü (Sunucunun kendi davet kodları serbest)
-            if (host === 'discord.gg' || (host === 'discord.com' && parsed.pathname.startsWith('/invite/'))) {
-                const code = parsed.pathname.split('/').filter(Boolean).pop();
-                if (guildInvites.includes(code)) {
-                    clean = clean.replace(u, '');
-                    continue;
-                }
-                return true; // Başka sunucunun daveti (Reklam)
-            }
-
-            // Güvenilir / İzinli Alan Adı Kontrolü
-            const isAllowed = allowedLinkDomains.some(d => host === d || host.endsWith('.' + d));
-            if (!isAllowed) {
-                return true; // Bilinmeyen / Yasaklı link
-            } else {
-                clean = clean.replace(u, '');
-            }
-        } catch (e) {
-            return true;
-        }
-    }
-
-    // 2. Gizli Davet ve Boşluklu Bypass Girişimleri (örn: discord . gg / kod)
-    const hiddenInviteRegex = /(?:discord(?:[\s\.\(\[\{\-_\*]+gg|\.com\/invite)[\s\.\(\[\{\-_\*\/]*([a-zA-Z0-9\-]+))/i;
-    const m = clean.match(hiddenInviteRegex);
-    if (m) {
-        const code = m[1];
-        if (!guildInvites.includes(code)) return true;
-        clean = clean.replace(m[0], '');
-    }
-
-    // 3. Şüpheli TLD Uzantılarıyla Gizlenmiş Linkler (site . com, reklam . xyz)
-    const hiddenLinkRegex = /(?:^|\s)[a-z0-9\-]+(?:\s*[\.\(\[\{]\s*|\s+dot\s+)(?:com|net|org|xyz|gg|top|site|ru|info|link|cc|to)(?:\/|\s|$)/i;
-    if (hiddenLinkRegex.test(clean)) return true;
-
-    return false;
-}
+// (Reklam & link koruma kuralları ./src/systems/moderation.js üzerinden yüklendi)
 
 // Reklam ve Link Uyarısı / Kademeli Ceza (2. İhlalde Hapis)
 async function handleLinkViolation(message, db, guildId) {
@@ -1794,7 +1320,7 @@ function buildAyarDashboard(guildDb, extraRow = null) {
         .setColor(0x2b2d31)
         .addFields(
             { name: '👥 Rol Yapılandırması', value: `Alt Yönetim (Mod): ${getRole(guildDb.altYetkiliRol || guildDb.yetkiliRol)}\nÜst Yönetim (Admin): ${getRole(guildDb.ustYetkiliRol)}\nMuaf: ${getRole(guildDb.muafRol)}\nCezalı (Jail): ${getRole(guildDb.jailRol)}\nSicilli: ${getRole(guildDb.sicilRol)}\nOto-Rol: ${getRole(guildDb.otoRol)}`, inline: true },
-            { name: '🎙️ Ses, Yayın & Öneri', value: `Oda Paneli Kanalı: ${getCh(guildDb.odaKanal)}\nOda Kategorisi: ${getCh(guildDb.odaKategori)}\nDuyuru Kanalı: ${getCh(guildDb.duyuruKanal)}\nÖneri Kanalı: ${getCh(guildDb.oneriKanal)}\nTakip Edilen: **${trackerCount} kanal**`, inline: true },
+            { name: '🎙️ Kanal & Yayın Yapılandırması', value: `Oda Paneli: ${getCh(guildDb.odaKanal)}\nOda Kategorisi: ${getCh(guildDb.odaKategori)}\nDuyuru Kanalı: ${getCh(guildDb.duyuruKanal)}\nÖneri Kanalı: ${getCh(guildDb.oneriKanal)}\nBot Komut Kanalı: ${getCh(guildDb.botKomutKanal)}\nMarket Vitrini: ${getCh(guildDb.marketShowcaseChannelId)}\nKick Link İzni: ${getCh(guildDb.kickLinkWhitelistKanal)}\nTakip Edilen: **${trackerCount} kanal**`, inline: true },
             { name: '🛡️ Güvenlik ve Koruma Durumu', value: `Link/Reklam: **${guildDb.linkEngel ? '🟢 AÇIK' : '🔴 KAPALI'}**\nKüfür Koruması: **${guildDb.kufurEngel ? '🟢 AÇIK' : '🔴 KAPALI'}** *(+${customKufurCount} özel kelime)*\nCaps Lock: **${guildDb.capsEngel !== false ? '🟢 AÇIK' : '🔴 KAPALI'}**\nİzinsiz Bot Engeli: **${guildDb.antiBot !== false ? '🟢 AÇIK' : '🔴 KAPALI'}** *(+${botWhitelistCount} beyaz listede)*\nAnti-Nuke: **${guildDb.antiNuke !== false ? '🟢 AÇIK' : '🔴 KAPALI'}** *(10sn / 5 silme)*\nAnti-Raid: **${guildDb.antiRaid !== false ? '🟢 AÇIK' : '🔴 KAPALI'}** *(≤ 15 günlük hesap)*\nOto-Cevap: **${guildDb.otoCevap !== false ? '🟢 AÇIK' : '🔴 KAPALI'}**`, inline: false }
         );
 
@@ -1851,6 +1377,9 @@ function buildAyarDashboard(guildDb, extraRow = null) {
                 { label: 'Geçici Oda Kategorisi Seç', description: 'Açılan özel ses odalarının toplanacağı kategori.', value: 'odaKategori' },
                 { label: 'Yayın & İçerik Duyuru Kanalı Seç', description: 'YouTube, Kick ve Twitch bildirimlerinin paylaşılacağı metin kanalı.', value: 'duyuruKanal' },
                 { label: 'Öneri Kanalı Seç (/oneri)', description: 'Üyelerin /oneri komutuyla gönderdiği önerilerin düşeceği metin kanalı.', value: 'oneriKanal' },
+                { label: 'Bot Komut Kanalı Seç (Public Kısıtı)', description: 'Public komutların herkese açık çalışacağı kanal (Yöneticiler muaf).', value: 'botKomutKanal' },
+                { label: 'Sabit Market Vitrini Kanalı Seç', description: 'Otomatik güncellenen herkese açık mağaza vitrininin kurulacağı kanal.', value: 'marketShowcaseChannelId' },
+                { label: 'Kick Link Beyaz Liste Kanalı Seç', description: 'Kick kesit ve yayın linklerinin serbest olacağı metin kanalı.', value: 'kickLinkWhitelistKanal' },
                 { label: 'Duyuru Bildirim Rolü Seç', description: 'Duyurularda etiketlenecek rol (Atanmazsa @everyone).', value: 'duyuruRol' },
                 { label: 'Yayıncı / Kanal Ekle (YT, Kick, Twitch)', description: 'Otomatik takip edilecek kanal linkini girin.', value: 'add_stream_tracker' },
                 { label: 'Takip Edilen Kanalları Listele / Sil', description: 'Kayıtlı yayıncı kanallarını listeleyin veya kaldırın.', value: 'list_stream_trackers' },
@@ -2654,72 +2183,7 @@ function buildButtonRoleDashboard(guild, guildDb, selectedChId = null, alertMsg 
     return { content: '', embeds: [embed], components };
 }
 
-// ============================================================================
-// YILBAŞI VE KIŞ ETKİNLİKLERİ MOTORU (AĞAÇ, PİYANGO, KARTOPU, ETKİNLİK ROLLERİ)
-// ============================================================================
-function getYilbasiAgacData(total = 0) {
-    const levels = [
-        { level: 1, title: 'Yeni Dikilmiş Kış Fidanı 🌱', min: 0, max: 25, img: 'https://images.unsplash.com/photo-1517299321609-52687d1bc55a?w=600&q=80' },
-        { level: 2, title: 'Büyüyen Kar Çamı 🌲', min: 25, max: 70, img: 'https://images.unsplash.com/photo-1512474932049-78ac69ede12c?w=600&q=80' },
-        { level: 3, title: 'Işıklandırılmış Yılbaşı Çamı ✨', min: 70, max: 150, img: 'https://images.unsplash.com/photo-1513297887119-d46091b24bfa?w=600&q=80' },
-        { level: 4, title: 'Süslü & Parıltılı Yılbaşı Ağacı 🎄', min: 150, max: 300, img: 'https://images.unsplash.com/photo-1543589077-47d81606c1bf?w=600&q=80' },
-        { level: 5, title: 'Efsanevi Krallık Yılbaşı Ağacı ⭐', min: 300, max: 300, img: 'https://images.unsplash.com/photo-1482517967863-00e15c9b44be?w=600&q=80' }
-    ];
-
-    for (let i = 0; i < levels.length; i++) {
-        if (total < levels[i].max || i === levels.length - 1) {
-            const currentLvl = levels[i];
-            const needed = currentLvl.max - currentLvl.min;
-            const progress = total - currentLvl.min;
-            const percent = currentLvl.level === 5 ? 100 : Math.min(100, Math.floor((progress / Math.max(1, needed)) * 100));
-            const filled = Math.min(10, Math.floor(percent / 10));
-            const bar = '█'.repeat(filled) + '░'.repeat(10 - filled);
-            return {
-                ...currentLvl,
-                percent,
-                bar,
-                nextNeed: currentLvl.level === 5 ? 0 : (currentLvl.max - total)
-            };
-        }
-    }
-}
-
-const ETKINLIK_ROLLER_CONFIG = [
-    { id: 'btn_ev_kardanadam', roleName: '⛄ Kardan Adam', color: '#00ffff' },
-    { id: 'btn_ev_geyik', roleName: '🦌 Kutup Geyiği', color: '#e67e22' },
-    { id: 'btn_ev_noel', roleName: '🎅 Noel Şapkası', color: '#e74c3c' },
-    { id: 'btn_ev_kartanesi', roleName: '❄️ Kar Tanesi', color: '#ecf0f1' },
-    { id: 'btn_ev_sicakcikolata', roleName: '☕ Sıcak Çikolata', color: '#964B00' }
-];
-
-function buildEtkinlikRolePanel() {
-    const embed = new EmbedBuilder()
-        .setTitle('❄️ Memur Hüsnü Kış Festivali — Eğlence Rolleri')
-        .setDescription(
-            `Aralık ayı boyunca sunucumuzu renklendirecek eğlenceli kış rollerini aşağıdaki butonlara tıklayarak seçebilirsiniz!\n\n` +
-            `⛄ **Kardan Adam**\n` +
-            `🦌 **Kutup Geyiği**\n` +
-            `🎅 **Noel Şapkası**\n` +
-            `❄️ **Kar Tanesi**\n` +
-            `☕ **Sıcak Çikolata**\n\n` +
-            `📌 **Kural:** Her üye aynı anda en fazla **1 adet** eğlence rolü taşıyabilir. Başka bir butona tıkladığınızda eski rolünüz otomatik değiştirilir; aynı butona tekrar tıklarsanız rol üzerinizden çıkarılır.\n\n` +
-            `💡 *Bu rollerden herhangi birini üzerine alan üyelerimiz etkinlik katılımcısı olarak kaydedilecek ve etkinlik sonunda açılacak özel **2027 Hatıra Rolü** kazanacaktır!*`
-        )
-        .setColor(0x2ecc71)
-        .setImage('https://images.unsplash.com/photo-1512389142860-9c449e58a543?w=1000&q=80')
-        .setFooter({ text: 'Memur Hüsnü Kış Festivali • Tekil rol seçimi' })
-        .setTimestamp();
-
-    const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('btn_ev_kardanadam').setLabel('Kardan Adam').setEmoji('⛄').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('btn_ev_geyik').setLabel('Kutup Geyiği').setEmoji('🦌').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('btn_ev_noel').setLabel('Noel Şapkası').setEmoji('🎅').setStyle(ButtonStyle.Danger),
-        new ButtonBuilder().setCustomId('btn_ev_kartanesi').setLabel('Kar Tanesi').setEmoji('❄️').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId('btn_ev_sicakcikolata').setLabel('Sıcak Çikolata').setEmoji('☕').setStyle(ButtonStyle.Secondary)
-    );
-
-    return { embeds: [embed], components: [row] };
-}
+// (2027 Yılbaşı & Kış Etkinlikleri motoru ./src/systems/events2027.js üzerinden yüklendi)
 
 function buildMarketView(guild, guildDb, user) {
     const uData = (guildDb.users && guildDb.users[user.id]) || {};
@@ -2781,7 +2245,7 @@ function buildMarketView(guild, guildDb, user) {
             `• Süreli rollerin süresi bittiğinde bot rolü profilinizden güvenle geri alır.`
         )
         .setThumbnail(guild.iconURL({ dynamic: true, size: 256 }) || undefined)
-        .setFooter({ text: guild.id === '1538928601951633599' ? 'MARTIANS Resmi Papel Marketi • Memur Hüsnü' : 'Not: Bu market ekranı ve işlemler sadece size özeldir • Memur Hüsnü' })
+        .setFooter({ text: guildDb.botKomutKanal ? `${guild.name} Resmi Papel Marketi • Memur Hüsnü` : 'Not: Bu market ekranı ve işlemler sadece size özeldir • Memur Hüsnü' })
         .setTimestamp();
 
     const components = [];
@@ -2803,8 +2267,6 @@ function buildMarketView(guild, guildDb, user) {
 
     return { embeds: [embed], components, ephemeral: true };
 }
-
-const MARTIANS_MARKET_SHOWCASE_CHANNEL_ID = '1578600275713859694';
 
 function buildPublicMarketShowcase(guild, guildDb) {
     const marketRoles = guildDb.marketRoles || [];
@@ -2883,9 +2345,6 @@ function buildPublicMarketShowcase(guild, guildDb) {
 async function syncPublicMarketShowcase(guild, db) {
     if (!guild || !db) return;
     ensureGuildDB(db, guild.id);
-    if (guild.id === '1538928601951633599' && !db[guild.id].marketShowcaseChannelId) {
-        db[guild.id].marketShowcaseChannelId = MARTIANS_MARKET_SHOWCASE_CHANNEL_ID;
-    }
     const chId = db[guild.id].marketShowcaseChannelId;
     if (!chId) return;
 
@@ -3509,8 +2968,7 @@ client.once('ready', async () => {
     }
     let dbUpdated = false;
 
-    // Yalnızca izinli 3 sunucuda kal (bot deneme, baraka, MARTIANS), diğer tüm sunuculardan ayrıl
-    const ALLOWED_GUILDS = ['977315836714971187', '825075341629718589', '1538928601951633599'];
+    // Yalnızca izinli sunucularda kal (src/config.js), diğer tüm sunuculardan ayrıl
     for (const guild of client.guilds.cache.values()) {
         if (!ALLOWED_GUILDS.includes(guild.id)) {
             addLiveLog(`[İZİNSİZ SUNUCUDAN AYRILMA]: ${guild.name} (${guild.id}) ayrılınıyor...`);
@@ -3584,6 +3042,29 @@ client.once('ready', async () => {
 
             // #market sabit vitrin mesajını gönder / güncel tut
             await syncPublicMarketShowcase(guild, db).catch(() => { });
+
+            // Tek seferlik Martians hayalet / sunucudan ayrılmış kullanıcı kayıt temizliği
+            if (!db[guild.id].ghostUsersCleanedDec2026) {
+                try {
+                    const liveMembers = await guild.members.fetch();
+                    const liveIds = new Set(liveMembers.keys());
+                    let removedCount = 0;
+                    for (const uid of Object.keys(db[guild.id].users)) {
+                        if (!liveIds.has(uid)) {
+                            delete db[guild.id].users[uid];
+                            removedCount++;
+                        }
+                    }
+                    db[guild.id].ghostUsersCleanedDec2026 = true;
+                    dbUpdated = true;
+                    addLiveLog(`🧹 [DB TEMİZLİK]: MARTIANS sunucusunda artık bulunmayan ${removedCount} hayalet kullanıcı kaydı temizlendi.`);
+                } catch (e) { }
+            }
+
+            // #market sabit vitrin mesajını gönder / güncel tut
+            if (db[guild.id].marketShowcaseChannelId) {
+                await syncPublicMarketShowcase(guild, db).catch(() => { });
+            }
         }
 
         // Mevcut botları ve sunucu sahibini otomatik olarak beyaz listeye ekle
@@ -3690,459 +3171,7 @@ client.once('ready', async () => {
         checkAllStreamTrackers().catch(e => addLiveLog(`[YAYIN KONTROL HATA]: ${e.message}`));
     }, 5000);
 
-    const commands = [
-        {
-            name: 'panel',
-            description: 'Sunucu sistem ayarları, log kanalları ve ticket kurulum kontrol panelini açar (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString()
-        },
-        {
-            name: 'yaz',
-            description: 'Bot üzerinden bulunduğunuz kanala mesaj veya duyuru gönderir (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'mesaj', type: 3, description: 'Botun kanala yazacağı metin', required: true }
-            ]
-        },
-        {
-            name: 'ses-paneli',
-            description: 'Üyelerin "Oda Oluştur" butonuyla özel ses odası açacağı paneli kanala gönderir (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                {
-                    name: 'kanal',
-                    type: 7,
-                    description: 'Panelin gönderileceği metin kanalı (Boş bırakılırsa bulunduğunuz kanal)',
-                    channel_types: [ChannelType.GuildText, ChannelType.GuildAnnouncement],
-                    required: false
-                }
-            ]
-        },
-        {
-            name: 'oda-paneli',
-            description: 'Üyelerin "Oda Oluştur" butonuyla özel ses odası açacağı paneli kanala gönderir (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                {
-                    name: 'kanal',
-                    type: 7,
-                    description: 'Panelin gönderileceği metin kanalı (Boş bırakılırsa bulunduğunuz kanal)',
-                    channel_types: [ChannelType.GuildText, ChannelType.GuildAnnouncement],
-                    required: false
-                }
-            ]
-        },
-        {
-            name: 'uyar',
-            description: 'Kullanıcıya resmi moderasyon uyarısı verir (3 uyarıda 30dk ceza uygulanır).',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Uyarılacak kullanıcıyı seçin', required: true },
-                { name: 'sebep', type: 3, description: 'Uyarı sebebini yazın (Logda görünür)', required: true }
-            ]
-        },
-        {
-            name: 'sustur',
-            description: 'Kullanıcıyı rol vermeden sadece Discord zaman aşımıyla (timeout) susturur.',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Susturulacak kullanıcıyı seçin', required: true },
-                { name: 'sure', type: 4, description: 'Susturma süresi miktarını girin (Sayı)', required: true },
-                {
-                    name: 'birim', type: 3, description: 'Sürenin zaman birimini seçin', required: true, choices: [
-                        { name: 'Saniye', value: 'saniye' },
-                        { name: 'Dakika', value: 'dakika' },
-                        { name: 'Saat', value: 'saat' },
-                        { name: 'Gün', value: 'gun' }
-                    ]
-                },
-                { name: 'sebep', type: 3, description: 'Susturma sebebini yazın (Logda görünür)', required: true }
-            ]
-        },
-        {
-            name: 'kick',
-            description: 'Kullanıcıyı sunucudan atar (Üst Yönetim).',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Sunucudan atılacak kullanıcıyı seçin', required: true },
-                { name: 'sebep', type: 3, description: 'Atılma sebebini yazın (Logda görünür)', required: true }
-            ]
-        },
-        {
-            name: 'ban',
-            description: 'Kullanıcıyı sunucudan kalıcı olarak yasaklar (Üst Yönetim).',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Yasaklanacak kullanıcıyı seçin', required: true },
-                { name: 'sebep', type: 3, description: 'Yasaklama sebebini yazın (Logda görünür)', required: true },
-                {
-                    name: 'mesaj_sil', type: 4, description: 'Geçmiş mesajlarını silme süresi', required: false, choices: [
-                        { name: 'Mesajları Silme', value: 0 },
-                        { name: 'Son 1 Günlük Mesajları Sil', value: 86400 },
-                        { name: 'Son 7 Günlük Mesajları Sil', value: 604800 }
-                    ]
-                }
-            ]
-        },
-        {
-            name: 'unban',
-            description: 'Kullanıcının sunucu yasağını kaldırır (Üst Yönetim).',
-            options: [
-                { name: 'kullanici_id', type: 3, description: 'Yasağı kaldırılacak kullanıcının Discord ID\'si', required: true },
-                { name: 'sebep', type: 3, description: 'Yasağın kaldırılma sebebi (Logda görünür)', required: false }
-            ]
-        },
-        {
-            name: 'rol-ver',
-            description: 'Kullanıcıya tekli veya çoklu rol verir (Üst Yönetim & Yetkili Alımı).',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Rol verilecek kullanıcıyı seçin', required: true },
-                { name: 'rol', type: 8, description: 'Hemen verilmek istenen tek bir rol (İsteğe bağlı, boş bırakırsanız çoklu menü açılır)', required: false }
-            ]
-        },
-        {
-            name: 'rol-al',
-            description: 'Kullanıcıdan tekli veya çoklu rol alır (Üst Yönetim & Rol Düzenleme).',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Rolü alınacak kullanıcıyı seçin', required: true },
-                { name: 'rol', type: 8, description: 'Hemen alınmak istenen tek bir rol (İsteğe bağlı, boş bırakırsanız çoklu menü açılır)', required: false }
-            ]
-        },
-        {
-            name: 'hapis',
-            description: 'Kullanıcıyı belirtilen süre ve sebeple cezalıya (hapis) atar.',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Cezalandırılacak kullanıcıyı seçin', required: true },
-                { name: 'sure', type: 4, description: 'Ceza süresi miktarını girin (Sayı)', required: true },
-                {
-                    name: 'birim', type: 3, description: 'Ceza süresinin zaman birimini seçin', required: true, choices: [
-                        { name: 'Saniye', value: 'saniye' },
-                        { name: 'Dakika', value: 'dakika' },
-                        { name: 'Saat', value: 'saat' },
-                        { name: 'Gün', value: 'gun' }
-                    ]
-                },
-                { name: 'sebep', type: 3, description: 'Cezalandırma sebebini yazın (Logda görünür)', required: true }
-            ]
-        },
-        {
-            name: 'af',
-            description: 'Seçilen kullanıcının veya tüm sunucunun ceza ve sicil kaydını temizler.',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Affedilecek kullanıcı (Boş bırakılırsa sadece Yöneticiler için genel af uygular)', required: false }
-            ]
-        },
-        {
-            name: 'sil',
-            description: 'Bulunduğunuz kanaldaki mesajları belirtilen miktarda toplu olarak siler.',
-            options: [
-                { name: 'miktar', type: 4, description: 'Silinecek mesaj sayısı (1 ile 100 arasında bir sayı girin)', required: true }
-            ]
-        },
-        {
-            name: 'durum',
-            description: 'Botun profilde görünen "Oynuyor" durum mesajını düzenler (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'mesaj', type: 3, description: 'Botun oynuyor durumunda görünecek metin (Sıfırlamak için boş bırakın)', required: false }
-            ]
-        },
-        {
-            name: 'rank',
-            description: 'Seviyenizi, XP durumunuzu ve Papel bakiyenizi gösterir (Kişiye Özel).',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Profili incelenecek kullanıcı (Varsayılan: Siz)', required: false }
-            ]
-        },
-        {
-            name: 'profil',
-            description: 'Kullanıcı profil kartınızı, seviyenizi ve papel bakiyenizi görüntüler (Kişiye Özel).',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Profili incelenecek kullanıcı (Varsayılan: Siz)', required: false }
-            ]
-        },
-        {
-            name: 'market',
-            description: 'Sunucu Papel marketini ve satın alınabilir ayrıcalıkları listeler (Kişiye Özel).'
-        },
-        {
-            name: 'gunluk',
-            description: '24 saatlik günlük rastgele 5-15 Papel ödülünüzü toplar.'
-        },
-        {
-            name: 'yazitura',
-            description: 'Papel ile yazı-tura oynayın (Kişiye Özel).',
-            options: [
-                { name: 'miktar', type: 4, description: 'Bahse gireceğiniz Papel miktarı', required: true },
-                {
-                    name: 'secim', type: 3, description: 'Tahmininiz', required: true, choices: [
-                        { name: 'Yazı', value: 'yazi' },
-                        { name: 'Tura', value: 'tura' },
-                        { name: 'Dik (%2 Şans - 25x Kazanç!)', value: 'dik' }
-                    ]
-                }
-            ]
-        },
-        {
-            name: 'slot',
-            description: 'Papel ile slot makinesini çevirin (Kişiye Özel).',
-            options: [
-                { name: 'miktar', type: 4, description: 'Bahse gireceğiniz Papel miktarı', required: true }
-            ]
-        },
-        {
-            name: 'blackjack',
-            description: 'Krupiyeye (bot) karşı Papel bahsiyle Blackjack (21) oynarsınız.',
-            options: [
-                { name: 'miktar', type: 4, description: 'Bahse gireceğiniz Papel miktarı', required: true }
-            ]
-        },
-        {
-            name: 'bj',
-            description: 'Blackjack (21) hızlı başlatma komutu.',
-            options: [
-                { name: 'miktar', type: 4, description: 'Bahse gireceğiniz Papel miktarı', required: true }
-            ]
-        },
-        {
-            name: 'papel-ver',
-            description: 'Belirtilen kullanıcıya Papel hediye eder (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'kullanici', type: 6, description: 'Papel verilecek üye', required: true },
-                { name: 'miktar', type: 4, description: 'Verilecek Papel miktarı', required: true }
-            ]
-        },
-        {
-            name: 'papel-al',
-            description: 'Belirtilen kullanıcıdan Papel keser (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'kullanici', type: 6, description: 'Papel kesilecek üye', required: true },
-                { name: 'miktar', type: 4, description: 'Kesilecek Papel miktarı', required: true }
-            ]
-        },
-        {
-            name: 'radyo',
-            description: 'Ses odasında 7/24 kesintisiz canlı Türkçe radyo istasyonlarını dinleyin.',
-            options: [
-                {
-                    name: 'islem',
-                    type: 3,
-                    description: 'İşlem seçin (Boş bırakırsanız radyo menüsü açılır)',
-                    required: false,
-                    choices: [
-                        { name: 'Radyo Menüsünü Aç', value: 'menu' },
-                        { name: 'Radyoyu Kapat / Ayrıl', value: 'kapat' }
-                    ]
-                }
-            ]
-        },
-        {
-            name: 'siralama',
-            description: 'Sunucu içi XP Seviye ve Papel Cüzdan liderlik sıralamasını görüntüler (Butonlu geçiş).'
-        },
-        {
-            name: 'top',
-            description: 'Sunucu içi XP Seviye ve Papel Cüzdan liderlik sıralamasını görüntüler (Butonlu geçiş).'
-        },
-        {
-            name: 'top-invite',
-            description: 'Sunucudaki en çok davet yapan üyelerin sıralamasını listeler (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                {
-                    name: 'zaman',
-                    type: 3,
-                    description: 'Hangi zaman aralığındaki davetleri görmek istersiniz?',
-                    required: false,
-                    choices: [
-                        { name: 'Son 1 Gün (24 Saat)', value: 'day' },
-                        { name: 'Son 1 Hafta (7 Gün)', value: 'week' },
-                        { name: 'Son 1 Ay (30 Gün)', value: 'month' },
-                        { name: 'Tüm Zamanlar', value: 'all' }
-                    ]
-                }
-            ]
-        },
-        {
-            name: 'cekilis',
-            description: 'Sunucu çekiliş oluşturma ve yönetim komutları.',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                {
-                    name: 'baslat',
-                    description: 'Hızlı bir çekiliş başlatır.',
-                    type: 1,
-                    options: [
-                        { name: 'odul', type: 3, description: 'Çekiliş ödülü (Örn: 1 Aylık Nitro veya 100.000 Papel)', required: true },
-                        { name: 'sure', type: 3, description: 'Çekiliş süresi (Örn: 10m, 2h, 1d, 3d)', required: true },
-                        { name: 'kazanan', type: 4, description: 'Kazanan sayısı (Varsayılan: 1)', required: false },
-                        { name: 'kanal', type: 7, description: 'Çekilişin yapılacağı kanal (Varsayılan: Bu kanal)', required: false },
-                        { name: 'rol_sarti', type: 8, description: 'Katılım için gereken rol', required: false },
-                        { name: 'seviye_sarti', type: 4, description: 'Katılım için gereken minimum seviye (1-7)', required: false }
-                    ]
-                },
-                {
-                    name: 'bitir',
-                    description: 'Devam eden bir çekilişi süreyi beklemeden hemen sonuçlandırır.',
-                    type: 1,
-                    options: [
-                        { name: 'mesaj_id', type: 3, description: 'Çekiliş mesajının ID\'si', required: true }
-                    ]
-                },
-                {
-                    name: 'reroll',
-                    description: 'Biten bir çekiliş için yeni kazanan(lar) belirler.',
-                    type: 1,
-                    options: [
-                        { name: 'mesaj_id', type: 3, description: 'Çekiliş mesajının ID\'si', required: true }
-                    ]
-                },
-                {
-                    name: 'iptal',
-                    description: 'Devam eden bir çekilişi iptal eder.',
-                    type: 1,
-                    options: [
-                        { name: 'mesaj_id', type: 3, description: 'Çekiliş mesajının ID\'si', required: true }
-                    ]
-                },
-                {
-                    name: 'liste',
-                    description: 'Sunucudaki aktif çekilişleri listeler.',
-                    type: 1
-                }
-            ]
-        },
-        {
-            name: 'butonrol',
-            description: 'Buton rol paneli oluşturma ve yönetim komutları.',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                {
-                    name: 'kur',
-                    description: 'Rol etiketleyerek butonlu rol alma paneli oluşturur.',
-                    type: 1,
-                    options: [
-                        { name: 'kanal', type: 7, description: 'Panelin gönderileceği metin veya duyuru kanalı', required: true },
-                        { name: 'rol1', type: 8, description: '1. Rol (@Rol etiketleyin)', required: true },
-                        { name: 'rol2', type: 8, description: '2. Rol (@Rol etiketleyin)', required: false },
-                        { name: 'rol3', type: 8, description: '3. Rol (@Rol etiketleyin)', required: false },
-                        { name: 'rol4', type: 8, description: '4. Rol (@Rol etiketleyin)', required: false },
-                        { name: 'rol5', type: 8, description: '5. Rol (@Rol etiketleyin)', required: false },
-                        { name: 'rol6', type: 8, description: '6. Rol (@Rol etiketleyin)', required: false },
-                        { name: 'rol7', type: 8, description: '7. Rol (@Rol etiketleyin)', required: false },
-                        { name: 'rol8', type: 8, description: '8. Rol (@Rol etiketleyin)', required: false },
-                        { name: 'rol9', type: 8, description: '9. Rol (@Rol etiketleyin)', required: false },
-                        { name: 'rol10', type: 8, description: '10. Rol (@Rol etiketleyin)', required: false },
-                        { name: 'baslik', type: 3, description: 'Panel kutusunun başlığı (İsteğe bağlı)', required: false },
-                        { name: 'aciklama', type: 3, description: 'Panel kutusunun açıklama yazısı (İsteğe bağlı)', required: false },
-                        {
-                            name: 'panel_rengi', type: 3, description: 'Panel kutusunun rengi (İsteğe bağlı)', required: false,
-                            choices: [
-                                { name: 'Mavi', value: 'mavi' },
-                                { name: 'Yeşil', value: 'yesil' },
-                                { name: 'Kırmızı', value: 'kirmizi' },
-                                { name: 'Sarı', value: 'sari' },
-                                { name: 'Mor', value: 'mor' },
-                                { name: 'Siyah', value: 'siyah' }
-                            ]
-                        }
-                    ]
-                },
-                {
-                    name: 'ekle',
-                    description: 'Var olan bir buton rol paneline yeni bir rol butonu ekler.',
-                    type: 1,
-                    options: [
-                        { name: 'mesaj_id', type: 3, description: 'Panelin mesaj ID\'si', required: true },
-                        { name: 'rol', type: 8, description: 'Eklenecek rol (@Rol etiketleyin)', required: true },
-                        { name: 'buton_yazisi', type: 3, description: 'Buton üzerinde yazacak metin', required: false },
-                        {
-                            name: 'renk', type: 3, description: 'Buton rengi', required: false,
-                            choices: [
-                                { name: 'Mavi', value: 'mavi' },
-                                { name: 'Yeşil', value: 'yesil' },
-                                { name: 'Kırmızı', value: 'kirmizi' },
-                                { name: 'Gri', value: 'gri' }
-                            ]
-                        }
-                    ]
-                },
-                {
-                    name: 'sil',
-                    description: 'Bir buton rol panelini kanaldan ve sistemden siler.',
-                    type: 1,
-                    options: [
-                        { name: 'mesaj_id', type: 3, description: 'Silinecek panelin mesaj ID\'si', required: true }
-                    ]
-                },
-                {
-                    name: 'liste',
-                    description: 'Sunucudaki kurulu buton rol panellerini listeler.',
-                    type: 1
-                }
-            ]
-        },
-        {
-            name: 'agac',
-            description: 'Sunucunun Yılbaşı Ağacını geliştirir ve XP kazandırır (8 saatte bir).'
-        },
-        {
-            name: 'kartopu',
-            description: 'Bir kullanıcıya kartopu fırlatır (1 saatte bir).',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Kartopu fırlatılacak kullanıcıyı seçin', required: true }
-            ]
-        },
-        {
-            name: 'yilin-enleri',
-            description: 'Sunucunun mesaj, ses, seviye ve ekonomi liderlerini açıklar (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString()
-        },
-        {
-            name: 'piyango',
-            description: 'Yılbaşı piyango bileti satın alma, görüntüleme ve çekiliş sistemi.',
-            options: [
-                {
-                    name: 'islem',
-                    type: 3,
-                    description: 'Yapılacak işlemi seçin',
-                    required: true,
-                    choices: [
-                        { name: 'Bilet Satın Al (100 Papel - Kişi Başı 1 Bilet)', value: 'al' },
-                        { name: 'Biletimi Görüntüle', value: 'bilet' },
-                        { name: 'Katılımcı ve Bilet Durumu', value: 'liste' },
-                        { name: 'Piyango Çekilişini Yap (Sadece Yöneticiler)', value: 'cek' }
-                    ]
-                }
-            ]
-        },
-        {
-            name: 'cift-xp-baslat',
-            description: 'Sunucuda anlık 2x XP etkinliği başlatır (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'dakika', type: 4, description: 'Etkinlik süresi (Dakika, varsayılan: 30)', required: false }
-            ]
-        },
-        {
-            name: 'etkinlik-paneli',
-            description: 'Kış temalı eğlence buton rolü panelini kanala gönderir (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'kanal', type: 7, description: 'Panelin gönderileceği metin kanalı (Boş bırakılırsa bulunduğunuz kanal)', required: false }
-            ]
-        },
-        {
-            name: 'hatira-rolu-ver',
-            description: 'Etkinlik buton rollerini alan tüm katılımcılara Hatıra Rolü tanımlar (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'rol', type: 8, description: 'Tüm katılımcılara dağıtılacak Hatıra Rolü', required: true }
-            ]
-        },
-        {
-            name: 'oneri',
-            description: 'Sunucu için yeni bir öneri gönderir (Açılan pencereye yazabilirsiniz).'
-        }
-    ];
+    const commands = getSlashCommands();
 
     try {
         if (client.application) {
@@ -4166,7 +3195,6 @@ client.once('ready', async () => {
 
 // Sunucuya yeni eklendiğinde izinli değilse derhal ayrıl
 client.on('guildCreate', async guild => {
-    const ALLOWED_GUILDS = ['977315836714971187', '825075341629718589', '1538928601951633599'];
     if (!ALLOWED_GUILDS.includes(guild.id)) {
         addLiveLog(`[İZİNSİZ SUNUCU]: ${guild.name} (${guild.id}) ayrılınıyor...`);
         return guild.leave().catch(() => { });
@@ -4215,8 +3243,7 @@ client.on('interactionCreate', async interaction => {
         const isAltYonetim = Boolean(isUstYonetim || hasRole(db[guildId].altYetkiliRol) || hasRole(db[guildId].yetkiliRol));
         const isYetkili = isAltYonetim; // Geriye dönük uyumluluk
 
-        // Özel Sahip Kilidi (/panel üzerindeki TÜM ayarlar ve /yaz komutu yalnızca ygiido'ya özeldir)
-        const SUPER_OWNER_ID = '810509659559165992';
+        // Özel Sahip Kilidi (/panel üzerindeki TÜM ayarlar ve /yaz komutu yalnızca SUPER_OWNER_ID'ye özeldir)
         const isSuperOwner = interaction.user.id === SUPER_OWNER_ID;
 
         const OWNER_ONLY_EXACT_IDS = new Set([
@@ -4311,27 +3338,19 @@ client.on('interactionCreate', async interaction => {
 
                 return interaction.showModal(modal).catch(() => { });
             }
-            const MARTIANS_GUILD_ID = '1538928601951633599';
-            const MARTIANS_BOT_KOMUT_ID = '1538928602630983791';
-            const MARTIANS_PUBLIC_COMMANDS = new Set([
-                'profil', 'rank', 'siralama', 'top', 'market', 'gunluk',
-                'yazitura', 'slot', 'blackjack', 'bj', 'radyo',
-                'agac', 'kartopu', 'piyango'
-            ]);
+            const botKomutKanalId = db[guildId].botKomutKanal;
+            const isPublicCommand = PUBLIC_COMMANDS.has(commandName);
 
-            const isMartians = guildId === MARTIANS_GUILD_ID;
-            const isPublicCommand = MARTIANS_PUBLIC_COMMANDS.has(commandName);
-
-            // Martians sunucusunda public komutlar sadece #bot-komut kanalında kullanılabilir (Yöneticiler muaf)
-            if (isMartians && isPublicCommand && !isAdmin && interaction.channelId !== MARTIANS_BOT_KOMUT_ID) {
+            // Panelden #bot-komut kanalı tanımlıysa: public komutlar sadece o kanalda ve herkese görünür çalışır (Yöneticiler muaf)
+            if (botKomutKanalId && isPublicCommand && !isAdmin && interaction.channelId !== botKomutKanalId) {
                 return interaction.reply({
-                    content: `⚠️ **/${commandName}** komutunu bu kanalda kullanamazsın!\n👉 Lütfen tüm bot komutları için <#${MARTIANS_BOT_KOMUT_ID}> kanalını kullan.`,
+                    content: `⚠️ **/${commandName}** komutunu bu kanalda kullanamazsın!\n👉 Lütfen tüm bot komutları için <#${botKomutKanalId}> kanalını kullan.`,
                     ephemeral: true
                 }).catch(() => { });
             }
 
-            // Martians sunucusunda yönetim komutları hariç public komutlar herkese görünür (ephemeral kapalı)
-            const deferEphemeral = !(isMartians && isPublicCommand);
+            // botKomutKanal tanımlı sunucularda public komutlar herkese görünür (ephemeral kapalı)
+            const deferEphemeral = !(botKomutKanalId && isPublicCommand);
             await interaction.deferReply({ ephemeral: deferEphemeral }).catch(() => { });
 
             if (commandName === 'panel') {
@@ -6202,6 +5221,9 @@ client.on('interactionCreate', async interaction => {
                 const chTypeMap = {
                     'duyuruKanal': [ChannelType.GuildText, ChannelType.GuildAnnouncement],
                     'oneriKanal': [ChannelType.GuildText, ChannelType.GuildAnnouncement],
+                    'botKomutKanal': [ChannelType.GuildText, ChannelType.GuildAnnouncement],
+                    'marketShowcaseChannelId': [ChannelType.GuildText, ChannelType.GuildAnnouncement],
+                    'kickLinkWhitelistKanal': [ChannelType.GuildText, ChannelType.GuildAnnouncement],
                     'odaKanal': [ChannelType.GuildText, ChannelType.GuildAnnouncement],
                     'odaKategori': [ChannelType.GuildCategory]
                 };
@@ -6891,6 +5913,11 @@ client.on('interactionCreate', async interaction => {
                     if (targetCh && targetCh.isTextBased()) {
                         await targetCh.send(buildTempVoiceCreatorPanel()).catch(e => console.error("Panel atılamadı:", e));
                     }
+                }
+                if (key === 'marketShowcaseChannelId') {
+                    db[guildId].marketShowcaseMessageId = null;
+                    saveDB(db);
+                    await syncPublicMarketShowcase(interaction.guild, db).catch(() => { });
                 }
 
                 return interaction.update(buildAyarDashboard(db[guildId]));
@@ -9141,7 +8168,7 @@ client.on('messageCreate', async message => {
         const currentGuildInvites = cachedInv ? Array.from(cachedInv.keys()) : [];
         if (message.guild.vanityURLCode) currentGuildInvites.push(message.guild.vanityURLCode);
 
-        if (isForbiddenLink(message.content, currentGuildInvites, message.channel.id)) {
+        if (isForbiddenLink(message.content, currentGuildInvites, message.channel.id, db[guildId].kickLinkWhitelistKanal)) {
             await handleLinkViolation(message, db, guildId);
             return;
         }
@@ -9284,7 +8311,7 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
                 const currentGuildInvites = cachedInv ? Array.from(cachedInv.keys()) : [];
                 if (newMessage.guild.vanityURLCode) currentGuildInvites.push(newMessage.guild.vanityURLCode);
 
-                if (isForbiddenLink(newMessage.content, currentGuildInvites, newMessage.channel.id)) {
+                if (isForbiddenLink(newMessage.content, currentGuildInvites, newMessage.channel.id, db[guildId].kickLinkWhitelistKanal)) {
                     await handleLinkViolation(newMessage, db, guildId);
                     return;
                 }
