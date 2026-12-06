@@ -9435,7 +9435,7 @@ if (!botToken) {
         try {
             await initMongoDB();
             // Tek seferlik ses geçmişi kurtarma (canlı ses oturumu nedeniyle ezilen aktif üyeler için)
-            const bootDb = loadDB();
+            const bootDb = getDB();
             const gMartians = bootDb['1538928601951633599'];
             if (gMartians && gMartians.users) {
                 const voiceBaselines = {
