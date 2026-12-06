@@ -21,6 +21,9 @@ let usersCol = null;
 let legacyCol = null;
 let mongoConnected = false;
 let mongoSyncTimeout = null;
+let diskSyncTimeout = null;
+let isPushingMongo = false;
+let pendingMongoPush = false;
 let loggerFn = (msg) => console.log(msg);
 
 // Atomik delta senkronizasyon özet haritaları (Sadece değişen dokümanlar MongoDB'ye yazılır)
@@ -75,6 +78,11 @@ function snapshotCurrentState(data) {
  */
 async function pushToMongo(data) {
     if (!mongoConnected || !guildsCol || !usersCol || !metaCol) return;
+    if (isPushingMongo) {
+        pendingMongoPush = true;
+        return;
+    }
+    isPushingMongo = true;
 
     try {
         const { meta, guilds } = splitMetaAndGuilds(data);
@@ -137,30 +145,46 @@ async function pushToMongo(data) {
             }
         }
 
-        if (guildOps.length > 0) {
-            await guildsCol.bulkWrite(guildOps, { ordered: false });
-        }
-        if (userOps.length > 0) {
-            await usersCol.bulkWrite(userOps, { ordered: false });
-        }
+        const writes = [];
+        if (guildOps.length > 0) writes.push(guildsCol.bulkWrite(guildOps, { ordered: false }));
+        if (userOps.length > 0) writes.push(usersCol.bulkWrite(userOps, { ordered: false }));
+        if (writes.length > 0) await Promise.all(writes);
     } catch (err) {
         loggerFn(`[MONGODB KAYIT HATASI]: ${err.message}`);
+    } finally {
+        isPushingMongo = false;
+        if (pendingMongoPush) {
+            pendingMongoPush = false;
+            setImmediate(() => pushToMongo(memoryDB));
+        }
     }
 }
 
 const saveDB = (data) => {
     memoryDB = data;
-    try {
-        fs.writeFileSync(dbPath, JSON.stringify(data, null, 2));
-    } catch (e) { }
 
+    // Yerel disk yedeklemesini bloklamadan asenkron ve toplu (debounced) yaz
+    if (diskSyncTimeout) clearTimeout(diskSyncTimeout);
+    diskSyncTimeout = setTimeout(() => {
+        diskSyncTimeout = null;
+        fs.promises.writeFile(dbPath, JSON.stringify(memoryDB)).catch(() => { });
+    }, 2500);
+
+    // MongoDB atomik delta senkronizasyonu (1.5 sn debounce)
     if (mongoSyncTimeout) clearTimeout(mongoSyncTimeout);
     mongoSyncTimeout = setTimeout(() => {
+        mongoSyncTimeout = null;
         pushToMongo(memoryDB);
-    }, 1000);
+    }, 1500);
 };
 
 async function flushMongoBeforeShutdown() {
+    if (diskSyncTimeout) {
+        clearTimeout(diskSyncTimeout);
+        diskSyncTimeout = null;
+    }
+    try { fs.writeFileSync(dbPath, JSON.stringify(memoryDB)); } catch (e) { }
+
     if (mongoSyncTimeout) {
         clearTimeout(mongoSyncTimeout);
         mongoSyncTimeout = null;

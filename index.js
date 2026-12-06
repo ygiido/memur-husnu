@@ -2506,6 +2506,25 @@ async function syncPublicMarketShowcase(guild, db) {
     }
 }
 
+const USER_FETCH_CACHE = new Map(); // userId -> { user, expiresAt }
+const USER_FETCH_TTL_MS = 5 * 60 * 1000;
+
+async function fetchUserCached(userObj, forceRefresh = false) {
+    if (!userObj || !userObj.id) return userObj;
+    const now = Date.now();
+    if (!forceRefresh) {
+        const cached = USER_FETCH_CACHE.get(userObj.id);
+        if (cached && cached.expiresAt > now) return cached.user;
+    }
+    const fetched = await userObj.fetch(true).catch(() => userObj);
+    if (USER_FETCH_CACHE.size >= 250) {
+        const oldestKey = USER_FETCH_CACHE.keys().next().value;
+        USER_FETCH_CACHE.delete(oldestKey);
+    }
+    USER_FETCH_CACHE.set(userObj.id, { user: fetched, expiresAt: now + USER_FETCH_TTL_MS });
+    return fetched;
+}
+
 async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'genel', targetMember = null) {
     const memberObj = targetMember || guild.members.cache.get(targetUser.id) || null;
     const uData = (guildDb.users && guildDb.users[targetUser.id]) || {};
@@ -2545,10 +2564,10 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
 
     const displayName = memberObj ? memberObj.displayName : targetUser.displayName;
     const avatarUrl = (memberObj && memberObj.displayAvatarURL)
-        ? memberObj.displayAvatarURL({ extension: 'png', size: 256, forceStatic: true })
-        : targetUser.displayAvatarURL({ extension: 'png', size: 256, forceStatic: true });
+        ? memberObj.displayAvatarURL({ extension: 'png', size: 128, forceStatic: true })
+        : targetUser.displayAvatarURL({ extension: 'png', size: 128, forceStatic: true });
     const bannerUrl = typeof targetUser.bannerURL === 'function'
-        ? targetUser.bannerURL({ extension: 'png', size: 1024, forceStatic: true })
+        ? targetUser.bannerURL({ extension: 'png', size: 512, forceStatic: true })
         : null;
 
     const joinedTs = (memberObj && memberObj.joinedTimestamp) ? memberObj.joinedTimestamp : (uData.lastJoin || null);
@@ -4112,9 +4131,10 @@ client.on('interactionCreate', async interaction => {
             // ----------------------------------------------------------------
             if (commandName === 'rank' || commandName === 'profil') {
                 const rawTarget = interaction.options.getUser('kullanici') || interaction.user;
+                const cachedMember = interaction.guild.members.cache.get(rawTarget.id) || null;
                 const [targetUser, targetMember] = await Promise.all([
-                    rawTarget.fetch(true).catch(() => rawTarget),
-                    interaction.guild.members.fetch(rawTarget.id).catch(() => interaction.guild.members.cache.get(rawTarget.id) || null)
+                    fetchUserCached(rawTarget),
+                    cachedMember ? Promise.resolve(cachedMember) : interaction.guild.members.fetch(rawTarget.id).catch(() => null)
                 ]);
                 ensureGuildDB(db, guildId);
                 return interaction.editReply(await buildUserProfileCard(targetUser, interaction.guild, db[guildId], 'genel', targetMember));
@@ -6804,7 +6824,7 @@ client.on('interactionCreate', async interaction => {
             if (customId === 'btn_market_my_profile') {
                 await interaction.deferReply({ ephemeral: true }).catch(() => { });
                 ensureGuildDB(db, guildId);
-                const fullUser = await interaction.user.fetch(true).catch(() => interaction.user);
+                const fullUser = await fetchUserCached(interaction.user);
                 const card = await buildUserProfileCard(fullUser, interaction.guild, db[guildId], 'genel', interaction.member);
                 return interaction.editReply(card).catch(() => { });
             }
@@ -6983,7 +7003,7 @@ client.on('interactionCreate', async interaction => {
                 const tabName = sepIdx !== -1 ? rest.slice(0, sepIdx) : 'genel';
                 const targetUid = sepIdx !== -1 ? rest.slice(sepIdx + 1) : interaction.user.id;
                 const rawUser = client.users.cache.get(targetUid) || await client.users.fetch(targetUid).catch(() => interaction.user);
-                const targetUser = await rawUser.fetch(true).catch(() => rawUser);
+                const targetUser = await fetchUserCached(rawUser);
                 const targetMember = interaction.guild.members.cache.get(targetUser.id) || await interaction.guild.members.fetch(targetUser.id).catch(() => null);
                 const card = await buildUserProfileCard(targetUser, interaction.guild, db[guildId], tabName, targetMember);
                 return interaction.editReply(card).catch(() => { });
@@ -7019,7 +7039,7 @@ client.on('interactionCreate', async interaction => {
                 const targetUid = parts[0] || interaction.user.id;
                 const activeTab = parts[1] || 'genel';
                 const rawUser = client.users.cache.get(targetUid) || await client.users.fetch(targetUid).catch(() => interaction.user);
-                const targetUser = await rawUser.fetch(true).catch(() => rawUser);
+                const targetUser = await fetchUserCached(rawUser, true);
                 const targetMember = interaction.guild.members.cache.get(targetUser.id) || await interaction.guild.members.fetch(targetUser.id).catch(() => null);
                 const card = await buildUserProfileCard(targetUser, interaction.guild, db[guildId], activeTab, targetMember);
                 return interaction.editReply(card).catch(() => { });
