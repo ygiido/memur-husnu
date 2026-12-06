@@ -2583,7 +2583,7 @@ function buildLeaderboardView(guild, guildDb, type = 'xp', targetUserId = null) 
         }
 
         const top10 = list.slice(0, 10);
-        let desc = `### 🎙️ ${guild.name} — Ses Odası Aktiflik Sıralaması (Top 10)\n` +
+        let desc = `### 🎙️ ${guild.name} — Ses Aktiflik Sıralaması\n` +
             `*Ses kanallarında en fazla vakit geçiren ilk 10 üyemiz.*\n\n`;
 
         if (top10.length === 0) {
@@ -9434,6 +9434,23 @@ if (!botToken) {
         isLoggingIn = true;
         try {
             await initMongoDB();
+            // Tek seferlik ses geçmişi kurtarma (canlı ses oturumu nedeniyle ezilen aktif üyeler için)
+            const gMartians = db['1538928601951633599'];
+            if (gMartians && gMartians.users) {
+                const voiceBaselines = {
+                    '767134521262080022': 1059663,
+                    '1386808277735702528': 826227,
+                    '465195053422215178': 749795
+                };
+                let fixedVoice = false;
+                for (const [uid, minSecs] of Object.entries(voiceBaselines)) {
+                    if (gMartians.users[uid] && (gMartians.users[uid].voiceSeconds || 0) < minSecs) {
+                        gMartians.users[uid].voiceSeconds = (gMartians.users[uid].voiceSeconds || 0) + minSecs;
+                        fixedVoice = true;
+                    }
+                }
+                if (fixedVoice) saveDB(db);
+            }
             addLiveLog('Discord Gateway bağlantısı başlatılıyor...');
             await client.login(botToken);
             addLiveLog('✅ client.login() başarıyla tamamlandı.');
