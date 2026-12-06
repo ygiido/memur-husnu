@@ -1,7 +1,7 @@
 {
   "name": "memur-husnu",
-  "version": "2.3.0",
-  "description": "Memur Hüsnü v2.3.0 - Modüler Mimari, Atomik MongoDB & PNG Profil Sistemi",
+  "version": "2.3.1",
+  "description": "Memur Hüsnü v2.3.1 - Rol Bazlı 2x Boost, Kalıcı Ses Takibi & PNG Profil Sistemi",
   "main": "index.js",
   "scripts": {
     "start": "node --dns-result-order=ipv4first index.js"
