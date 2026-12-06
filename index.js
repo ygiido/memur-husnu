@@ -17,7 +17,6 @@ const {
 } = require('discord.js');
 const fs = require('fs');
 const { renderProfileCardPNG } = require('./profileCard');
-const { renderMarketHeaderBannerPNG } = require('./marketBanner');
 const http = require('http');
 const { spawn, execFile } = require('child_process');
 const { Readable } = require('stream');
@@ -54,6 +53,25 @@ const {
 const {
     getYilbasiAgacData, ETKINLIK_ROLLER_CONFIG, buildEtkinlikRolePanel
 } = require('./src/systems/events2027');
+const {
+    buildMarketView,
+    syncPublicMarketShowcase: rawSyncPublicMarketShowcase,
+    buildMarketPurchaseConfirm,
+    executeMarketRolePurchase,
+    processExpiredTempRoles
+} = require('./src/systems/market');
+const {
+    parseDurationString,
+    updateGiveawayMessage,
+    endGiveaway,
+    cancelGiveaway
+} = require('./src/systems/giveaway');
+const { buildLeaderboardView } = require('./src/systems/leaderboard');
+const {
+    buildTempVoiceComponents,
+    buildTempVoiceEmbed,
+    buildTempVoiceCreatorPanel
+} = require('./src/systems/tempVoice');
 const { getSlashCommands } = require('./src/commands/definitions');
 
 // Canlı Durum ve Tanı Kayıtları
@@ -329,16 +347,11 @@ const client = new Client({
     partials: [Partials.Message, Partials.Channel, Partials.GuildMember, Partials.User, Partials.Reaction]
 });
 
-// Shard ve Bağlantı Hata / Tanı Dinleyicileri
+// Shard ve Bağlantı Hata / Tanı Dinleyicileri (Token öneki ve ham WS debug çıktıları public günlüğe alınmaz)
 client.on('error', error => addLiveLog(`Discord İstemci Hatası: ${error.message}`));
 client.on('shardError', (error, shardId) => addLiveLog(`[Shard ${shardId} Hatası]: ${error.message}`));
 client.on('shardDisconnect', (event, shardId) => addLiveLog(`[Shard ${shardId} Kesildi]: Kod ${event.code} (${event.reason || 'Sebep Yok'})`));
 client.on('shardReconnecting', shardId => addLiveLog(`[Shard ${shardId}] Yeniden bağlanılıyor...`));
-client.on('debug', msg => {
-    // Heartbeat ve gecikme mesajları logları doldurmasın
-    if (msg.includes('Heartbeat') || msg.includes('Latency') || msg.includes('Swept')) return;
-    addLiveLog(`[DEBUG] ${msg}`);
-});
 client.rest.on('rateLimited', info => {
     addLiveLog(`⚠️ [REST RATE LIMIT]: ${info.method} ${info.route} - ${info.timeToReset}ms beklemede (Global: ${info.global})`);
 });
@@ -376,6 +389,38 @@ const voiceTimerMap = new Map();
 const vcCooldownMap = new Map();
 const renameCooldownMap = new Map();
 const nukeTracker = new Map();
+
+// Periyodik RAM Temizleyici (30 dakikada bir süresi dolmuş geçici kayıtları süpürür — bellek şişmesini önler)
+setInterval(() => {
+    const now = Date.now();
+    for (const [k, arr] of spamMap.entries()) {
+        if (!Array.isArray(arr) || arr.length === 0 || (now - arr[arr.length - 1] > 5 * 60 * 1000)) {
+            spamMap.delete(k);
+        }
+    }
+    for (const [k, arr] of nukeTracker.entries()) {
+        if (!Array.isArray(arr) || arr.length === 0 || (now - arr[arr.length - 1] > 10 * 60 * 1000)) {
+            nukeTracker.delete(k);
+        }
+    }
+    for (const [k, ts] of vcCooldownMap.entries()) {
+        if (now - ts > 10 * 60 * 1000) vcCooldownMap.delete(k);
+    }
+    for (const [k, ts] of renameCooldownMap.entries()) {
+        if (now - ts > 15 * 60 * 1000) renameCooldownMap.delete(k);
+    }
+    if (client.isReady && client.isReady()) {
+        for (const vKey of voiceSecondsMap.keys()) {
+            const [gId, uId] = vKey.split('-');
+            const g = client.guilds.cache.get(gId);
+            const vs = g?.voiceStates?.cache?.get(uId);
+            if (!vs || !vs.channelId) voiceSecondsMap.delete(vKey);
+        }
+    }
+    for (const [uId, entry] of USER_FETCH_CACHE.entries()) {
+        if (!entry || entry.expiresAt <= now) USER_FETCH_CACHE.delete(uId);
+    }
+}, 30 * 60 * 1000);
 
 // ============================================================================
 // 7/24 KESİNTİSİZ CANLI TÜRKÇE RADYO SİSTEMİ (MÜZİK & HABER KATEGORİLERİ)
@@ -931,22 +976,9 @@ setInterval(async () => {
     for (const guild of client.guilds.cache.values()) {
         ensureGuildDB(db, guild.id);
 
-        // Süreli Rol Kontrolü (Temp Roles Expiration - Önbellek dışı üyeleri de sunucudan çeker)
-        if (Array.isArray(db[guild.id].tempUserRoles) && db[guild.id].tempUserRoles.length > 0) {
-            const now = Date.now();
-            const remainingRoles = [];
-            for (const item of db[guild.id].tempUserRoles) {
-                if (item.expiresAt <= now) {
-                    const mem = guild.members.cache.get(item.userId) || await guild.members.fetch(item.userId).catch(() => null);
-                    if (mem) {
-                        await mem.roles.remove(item.roleId).catch(() => { });
-                    }
-                    dbUpdated = true;
-                } else {
-                    remainingRoles.push(item);
-                }
-            }
-            db[guild.id].tempUserRoles = remainingRoles;
+        // Süreli Rol Kontrolü & Bitiş DM Bildirimi (./src/systems/market.js)
+        if (await processExpiredTempRoles(guild, db)) {
+            dbUpdated = true;
         }
 
         guild.voiceStates.cache.forEach(vs => {
@@ -1609,267 +1641,7 @@ function buildEkonomiDashboard(guildDb) {
     return { content: '', embeds: [embed], components: [...buildDashboardButtons('ekonomi'), toggleRow, menuRow] };
 }
 
-function parseDurationString(str) {
-    if (!str) return null;
-    const s = str.trim().toLowerCase();
-    const match = s.match(/^(\d+)\s*(sn|saniye|sec|m|min|dakika|dk|saat|sa|h|gun|gün|g|d|day|w|hafta)?$/);
-    if (!match) return null;
-    const val = parseInt(match[1], 10);
-    if (isNaN(val) || val <= 0) return null;
-    const unit = match[2] || 'dk';
-
-    if (['sn', 'saniye', 'sec'].includes(unit)) {
-        return val * 1000;
-    } else if (['m', 'min', 'dakika', 'dk'].includes(unit)) {
-        return val * 60 * 1000;
-    } else if (['h', 'saat', 'sa'].includes(unit)) {
-        return val * 60 * 60 * 1000;
-    } else if (['d', 'gun', 'gün', 'g', 'day'].includes(unit)) {
-        return val * 24 * 60 * 60 * 1000;
-    } else if (['w', 'hafta'].includes(unit)) {
-        return val * 7 * 24 * 60 * 60 * 1000;
-    }
-    return val * 60 * 1000;
-}
-
-async function updateGiveawayMessage(guild, gw) {
-    try {
-        const channel = guild.channels.cache.get(gw.channelId) || await guild.channels.fetch(gw.channelId).catch(() => null);
-        if (!channel) return;
-        const msg = await channel.messages.fetch(gw.messageId).catch(() => null);
-        if (!msg) return;
-
-        const row = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId(`btn_gw_join_${gw.messageId}`).setLabel(`Katıl (${(gw.participants || []).length})`).setStyle(ButtonStyle.Success),
-            new ButtonBuilder().setCustomId(`btn_gw_list_${gw.messageId}`).setLabel('Katılımcılar').setStyle(ButtonStyle.Secondary)
-        );
-
-        await msg.edit({ components: [row] }).catch(() => { });
-    } catch (e) { }
-}
-
-async function endGiveaway(guild, giveawayId, isReroll = false) {
-    const db = getDB();
-    const guildDb = db[guild.id];
-    if (!guildDb || !guildDb.giveaways || !guildDb.giveaways[giveawayId]) return;
-    const gw = guildDb.giveaways[giveawayId];
-    if (gw.ended && !isReroll) return;
-
-    const channel = guild.channels.cache.get(gw.channelId) || await guild.channels.fetch(gw.channelId).catch(() => null);
-    if (!channel) return;
-
-    let message;
-    try {
-        message = await channel.messages.fetch(gw.messageId).catch(() => null);
-    } catch (e) { }
-
-    const participants = gw.participants || [];
-    let winners = [];
-
-    if (participants.length === 0) {
-        gw.ended = true;
-        gw.winners = [];
-        gw.endedAt = Date.now();
-        saveDB(db);
-
-        if (message) {
-            const baseEmbed = (message.embeds && message.embeds[0]) ? EmbedBuilder.from(message.embeds[0]) : new EmbedBuilder();
-            const embed = baseEmbed
-                .setTitle(`ÇEKİLİŞ SONA ERDİ: ${gw.prize}`)
-                .setColor(0x95a5a6)
-                .setDescription(
-                    `🎁 **Ödül:** **${gw.prize}**\n` +
-                    `👑 **Kazanan Sayısı:** **${gw.winnersCount} Kişi**\n` +
-                    `⏱️ **Bitti:** <t:${Math.floor(Date.now() / 1000)}:R>\n` +
-                    `👤 **Başlatan:** <@${gw.hostedBy}>\n\n` +
-                    `❌ **Yetersiz Katılım:** Çekilişe hiç kimse katılmadığı için kazanan belirlenemedi!`
-                );
-
-            const row = new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId('btn_gw_ended').setLabel('Çekiliş Sona Erdi').setStyle(ButtonStyle.Secondary).setDisabled(true)
-            );
-
-            await message.edit({ embeds: [embed], components: [row] }).catch(() => { });
-            await channel.send(`📢 **Çekiliş Sona Erdi:** **${gw.prize}** çekilişine yeterli katılım olmadığı için kazanan seçilemedi.`).catch(() => { });
-        }
-        return;
-    }
-
-    const shuffled = [...participants].sort(() => 0.5 - Math.random());
-    const count = Math.min(gw.winnersCount, shuffled.length);
-    winners = shuffled.slice(0, count);
-
-    gw.ended = true;
-    gw.winners = winners;
-    gw.endedAt = Date.now();
-    saveDB(db);
-
-    const winnersText = winners.map(id => `<@${id}>`).join(', ');
-
-    // 1. Otomatik Ödül Kontrolü (Papel ve XP ödülleri ayrıştırılır)
-    let autoDeliverNote = '';
-    let dmExplainParts = [];
-    const papelMatch = gw.prize.match(/(\d[\d\.\,]*)\s*papel/i);
-    const xpMatch = gw.prize.match(/(\d[\d\.\,]*)\s*(xp|exp|deneyim)/i);
-    let matchingRole = null;
-
-    let papelAmount = 0;
-    let xpAmount = 0;
-
-    if (papelMatch) {
-        const rawNum = papelMatch[1].replace(/\./g, '').replace(/,/g, '');
-        papelAmount = parseInt(rawNum, 10) || 0;
-    }
-    if (xpMatch) {
-        const rawNum = xpMatch[1].replace(/\./g, '').replace(/,/g, '');
-        xpAmount = parseInt(rawNum, 10) || 0;
-    }
-
-    if (papelAmount > 0 || xpAmount > 0) {
-        for (const wId of winners) {
-            if (!guildDb.users[wId]) guildDb.users[wId] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0, xp: 0, level: 0, papel: 0 };
-            const uData = guildDb.users[wId];
-            uData.cekilisWins = (uData.cekilisWins || 0) + 1;
-
-            if (papelAmount > 0) {
-                uData.papel = (uData.papel || 0) + papelAmount;
-                uData.cekilisPapel = (uData.cekilisPapel || 0) + papelAmount;
-            }
-            if (xpAmount > 0) {
-                uData.xp = (uData.xp || 0) + xpAmount;
-                uData.cekilisXp = (uData.cekilisXp || 0) + xpAmount;
-                const newLvl = calculateLevel(uData.xp);
-                if (newLvl > (uData.level || 0)) {
-                    uData.level = newLvl;
-                    const roleId = guildDb.levelRoles?.[String(newLvl)];
-                    if (roleId) {
-                        try {
-                            const member = guild.members.cache.get(wId) || await guild.members.fetch(wId).catch(() => null);
-                            if (member) await member.roles.add(roleId).catch(() => { });
-                        } catch (e) { }
-                    }
-                }
-            }
-        }
-        saveDB(db);
-
-        const notes = [];
-        if (papelAmount > 0) {
-            notes.push(`💰 Kazananların cüzdanına **+${papelAmount.toLocaleString('tr-TR')} Papel**`);
-            dmExplainParts.push(`Cüzdanınıza **+${papelAmount.toLocaleString('tr-TR')} Papel** aktarıldı.`);
-        }
-        if (xpAmount > 0) {
-            notes.push(`⚡ Kazananların hesabına **+${xpAmount.toLocaleString('tr-TR')} XP**`);
-            dmExplainParts.push(`Hesabınıza **+${xpAmount.toLocaleString('tr-TR')} XP** eklendi.`);
-        }
-        autoDeliverNote = `\n🎁 **Otomatik Teslim:** ${notes.join(' ve ')} tanımlandı!`;
-    } else {
-        // 2. Otomatik Rol Ödülü Kontrolü (Ödül sunucudaki bir role aitse otomatik rol verilir)
-        const cleanPrizeName = gw.prize.replace(/rolü|rolu|role/gi, '').trim().toLowerCase();
-        matchingRole = guild.roles.cache.find(r => r.name.toLowerCase() === cleanPrizeName || r.name.toLowerCase() === gw.prize.trim().toLowerCase());
-        if (matchingRole) {
-            for (const wId of winners) {
-                if (!guildDb.users[wId]) guildDb.users[wId] = {};
-                guildDb.users[wId].cekilisWins = (guildDb.users[wId].cekilisWins || 0) + 1;
-                try {
-                    const member = guild.members.cache.get(wId) || await guild.members.fetch(wId).catch(() => null);
-                    if (member && !member.roles.cache.has(matchingRole.id)) {
-                        await member.roles.add(matchingRole.id).catch(() => { });
-                    }
-                } catch (e) { }
-            }
-            saveDB(db);
-            autoDeliverNote = `\n🎭 **Otomatik Teslim:** Kazanan üyelere <@&${matchingRole.id}> rolü bot tarafından otomatik olarak verildi!`;
-            dmExplainParts.push(`Sunucuda **${matchingRole.name}** rolünüz profilinize otomatik olarak tanımlandı!`);
-        } else {
-            // 3. Manuel Teslim (Nitro, Kod veya Fiziksel Ödüller)
-            for (const wId of winners) {
-                if (!guildDb.users[wId]) guildDb.users[wId] = {};
-                guildDb.users[wId].cekilisWins = (guildDb.users[wId].cekilisWins || 0) + 1;
-            }
-            saveDB(db);
-            autoDeliverNote = `\n📦 **Ödül Teslimi:** <@${gw.hostedBy}> lütfen kazanan üye(ler)e özel mesaj (DM) üzerinden ödüllerini iletiniz.`;
-            dmExplainParts.push(`Ödülünüzü teslim almak için lütfen çekilişi düzenleyen <@${gw.hostedBy}> ile iletişime geçiniz veya yetkilinin size DM atmasını bekleyiniz.`);
-        }
-    }
-    const dmExplain = dmExplainParts.join(' ') + ' /profil komutundan çekiliş başarılarınızı görebilirsiniz.';
-
-    if (message) {
-        const baseEmbed = (message.embeds && message.embeds[0]) ? EmbedBuilder.from(message.embeds[0]) : new EmbedBuilder();
-        const embed = baseEmbed
-            .setTitle(`ÇEKİLİŞ SONUÇLANDI: ${gw.prize}`)
-            .setColor(0xf1c40f)
-            .setDescription(
-                `🎁 **Ödül:** **${gw.prize}**\n` +
-                `👑 **Kazanan Sayısı:** **${gw.winnersCount} Kişi**\n` +
-                `⏱️ **Bitti:** <t:${Math.floor(Date.now() / 1000)}:R>\n` +
-                `👤 **Başlatan:** <@${gw.hostedBy}>\n` +
-                `👥 **Toplam Katılımcı:** \`${participants.length} kişi\`\n\n` +
-                `🏆 **KAZANANLAR:**\n${winnersText}` +
-                autoDeliverNote
-            );
-
-        const row = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId('btn_gw_ended').setLabel(`Çekiliş Tamamlandı (${participants.length} Katılımcı)`).setStyle(ButtonStyle.Success).setDisabled(true)
-        );
-
-        await message.edit({ embeds: [embed], components: [row] }).catch(() => { });
-    }
-
-    const winMsg = isReroll
-        ? `🔄 **YENİDEN ÇEKİLİŞ (REROLL)!**\n🎁 **${gw.prize}** çekilişinin yeni kazananı: ${winnersText}! Tebrikler! 🎉${autoDeliverNote}`
-        : `🎉 **ÇEKİLİŞ SONA ERDİ!**\n🎁 **${gw.prize}** ödülünün şanslı kazananı: ${winnersText}! Tebrik ederiz! 🥳🎊${autoDeliverNote}`;
-
-    await channel.send(winMsg).catch(() => { });
-
-    for (const wId of winners) {
-        try {
-            const user = guild.client.users.cache.get(wId) || await guild.client.users.fetch(wId);
-            if (user) {
-                await user.send(`🎉 Tebrikler! **${guild.name}** sunucusundaki **${gw.prize}** çekilişini kazandınız! 🎁\nℹ️ ${dmExplain}`).catch(() => { });
-            }
-        } catch (e) { }
-    }
-}
-
-async function cancelGiveaway(guild, giveawayId) {
-    const db = getDB();
-    const guildDb = db[guild.id];
-    if (!guildDb || !guildDb.giveaways || !guildDb.giveaways[giveawayId]) return;
-    const gw = guildDb.giveaways[giveawayId];
-    if (gw.ended && gw.cancelled) return;
-
-    gw.ended = true;
-    gw.cancelled = true;
-    gw.endedAt = Date.now();
-    saveDB(db);
-
-    const channel = guild.channels.cache.get(gw.channelId) || await guild.channels.fetch(gw.channelId).catch(() => null);
-    if (!channel) return;
-
-    try {
-        const message = await channel.messages.fetch(gw.messageId).catch(() => null);
-        if (message) {
-            const baseEmbed = (message.embeds && message.embeds[0]) ? EmbedBuilder.from(message.embeds[0]) : new EmbedBuilder();
-            const embed = baseEmbed
-                .setTitle(`ÇEKİLİŞ İPTAL EDİLDİ: ${gw.prize}`)
-                .setColor(0xed4245)
-                .setDescription(
-                    `🎁 **Ödül:** **${gw.prize}**\n` +
-                    `👤 **Başlatan:** <@${gw.hostedBy}>\n\n` +
-                    `❌ **Bu çekiliş bir yönetici tarafından iptal edildi.**`
-                );
-
-            const row = new ActionRowBuilder().addComponents(
-                new ButtonBuilder().setCustomId('btn_gw_cancelled').setLabel('Çekiliş İptal Edildi').setStyle(ButtonStyle.Danger).setDisabled(true)
-            );
-
-            await message.edit({ embeds: [embed], components: [row] }).catch(() => { });
-        }
-    } catch (e) { }
-
-    await channel.send(`🚫 **Çekiliş İptal Edildi:** **${gw.prize}** çekilişi bir yetkili tarafından iptal edilmiştir.`).catch(() => { });
-}
+// (Çekiliş motoru — parseDurationString, updateGiveawayMessage, endGiveaway, cancelGiveaway — ./src/systems/giveaway.js üzerinden yüklendi)
 
 function buildCekilisDashboard(guild, guildDb, selectedGwId = null) {
     const giveaways = guildDb.giveaways || {};
@@ -2194,317 +1966,8 @@ function buildButtonRoleDashboard(guild, guildDb, selectedChId = null, alertMsg 
 
 // (2027 Yılbaşı & Kış Etkinlikleri motoru ./src/systems/events2027.js üzerinden yüklendi)
 
-function buildMarketView(guild, guildDb, user) {
-    const uData = (guildDb.users && guildDb.users[user.id]) || {};
-    const userPapel = uData.papel || 0;
-    const marketRoles = guildDb.marketRoles || [];
-    const hasTicket = Boolean(guildDb.piyango?.biletler?.[user.id]);
-    const rawTicket = hasTicket ? guildDb.piyango.biletler[user.id] : null;
-    const ticketNo = typeof rawTicket === 'object' && rawTicket !== null ? rawTicket.no : rawTicket;
-    const piyangoKatilimci = Object.keys(guildDb.piyango?.biletler || {}).length;
-    const piyangoHavuz = 500000 + (piyangoKatilimci * 100);
-
-    const selectOptions = [];
-    let marketListing = '';
-
-    if (marketRoles.length === 0) {
-        marketListing = '> ⚠️ *Şu anda markette satışta olan aktif bir rol bulunmuyor.*';
-    } else {
-        marketListing = marketRoles.map((item, idx) => {
-            const role = guild.roles.cache.get(item.roleId);
-            const rName = role ? role.name : 'Silinmiş Rol';
-            const durTag = formatDurationLabel(item.durationDays);
-            const isTemp = item.durationDays && item.durationDays > 0;
-            const durDisplay = isTemp ? `⏳ **${durTag}** *(Süre bitince otomatik kaldırılır)*` : '♾️ **Kalıcı (Ömür Boyu)**';
-            const bonusLabel = formatMarketBonusLabel(item);
-            const descBonus = bonusLabel ? ` • ${bonusLabel}` : '';
-
-            selectOptions.push({
-                label: `${isTemp ? `${durTag} ` : ''}${rName}`.slice(0, 100),
-                description: `${item.price.toLocaleString('tr-TR')} Papel — ${durTag}${descBonus}`.slice(0, 100),
-                value: item.roleId,
-                emoji: isTemp ? '⏳' : '👑'
-            });
-
-            if (bonusLabel) {
-                return (
-                    `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
-                    `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
-                    `> ├ ✨ **Özellik:** **${bonusLabel}**\n` +
-                    `> └ ⏱️ **Kullanım:** ${durDisplay}`
-                );
-            }
-            return (
-                `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
-                `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
-                `> └ ⏱️ **Kullanım:** ${durDisplay}`
-            );
-        }).join('\n\n');
-    }
-
-    const ticketStatusText = hasTicket
-        ? `🎟️ **Piyango Biletiniz:** \`#${ticketNo}\` *(Alındı)* ✅\n> 🏆 **Güncel İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*`
-        : `🎟️ **Milli Piyango Bileti:** \`100 Papel\` *(Aşağıdaki butondan satın alabilirsiniz)*\n> 🏆 **Güncel İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*`;
-
-    const embed = new EmbedBuilder()
-        .setAuthor({ name: `${guild.name} • Resmi Papel Marketi`, iconURL: guild.iconURL({ dynamic: true }) || undefined })
-        .setTitle('🏪 Sunucu Mağazası & Rol Satın Alım Noktası')
-        .setColor(0x5865F2)
-        .setDescription(
-            `💳 **Mevcut Bakiyeniz:** \`${userPapel.toLocaleString('tr-TR')} Papel\` 💵\n\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `### 🎟️ 2027 Yılbaşı Özel Ürünü\n` +
-            `> ${ticketStatusText}\n\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `### 🛍️ Satışta Olan Roller & Ayrıcalıklar\n\n` +
-            `${marketListing}\n\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `💡 **Nasıl Satın Alınır?**\n` +
-            `• Aşağıdaki menüden almak istediğiniz rolü seçin, bakiyeniz yeterliyse rol anında profilinize tanımlanır.\n` +
-            `• Süreli rollerin süresi bittiğinde bot rolü profilinizden güvenle geri alır.`
-        )
-        .setThumbnail(guild.iconURL({ dynamic: true, size: 256 }) || undefined)
-        .setFooter({ text: guildDb.botKomutKanal ? `${guild.name} Resmi Papel Marketi • Memur Hüsnü` : 'Not: Bu market ekranı ve işlemler sadece size özeldir • Memur Hüsnü' })
-        .setTimestamp();
-
-    const components = [];
-    if (selectOptions.length > 0) {
-        components.push(new ActionRowBuilder().addComponents(
-            new StringSelectMenuBuilder()
-                .setCustomId('user_buy_market_role')
-                .setPlaceholder('🛒 Satın almak istediğiniz rolü seçin...')
-                .addOptions(selectOptions.slice(0, 25))
-        ));
-    }
-
-    components.push(new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilim').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Yenile').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Papel Kazanılır?').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('btn_market_buy_lottery').setLabel(hasTicket ? 'Biletim: #' + ticketNo : '🎟️ Piyango Bileti Al (100 Papel)').setStyle(hasTicket ? ButtonStyle.Secondary : ButtonStyle.Danger).setDisabled(hasTicket)
-    ));
-
-    return { embeds: [embed], components, ephemeral: true };
-}
-
-function formatCleanMarketDuration(days) {
-    if (!days || days <= 0) return 'Kalıcı';
-    if (days === 7) return '1 Hafta';
-    if (days === 14) return '2 Hafta';
-    if (days === 30) return '1 Ay';
-    return `${days} Gün`;
-}
-
-function splitMarketRoles(marketRoles = []) {
-    const list = Array.isArray(marketRoles) ? marketRoles : [];
-    const isBoostOrTimed = (item) =>
-        (Number(item.xpMultiplier) || 1) > 1 ||
-        (Number(item.papelMultiplier) || 1) > 1 ||
-        (Number(item.durationDays) || 0) > 0;
-
-    const boostRoles = list.filter(isBoostOrTimed).sort((a, b) => (a.price || 0) - (b.price || 0));
-    const permanentRoles = list.filter(item => !isBoostOrTimed(item)).sort((a, b) => (a.price || 0) - (b.price || 0));
-    return { boostRoles, permanentRoles };
-}
-
-function getMarketRoleSelectEmoji(item) {
-    const xpM = Number(item.xpMultiplier) || 1;
-    const papelM = Number(item.papelMultiplier) || 1;
-    if (xpM > 1 && papelM > 1) return '🌟';
-    if (xpM > 1) return '⚡';
-    if (papelM > 1) return '💵';
-    return (item.durationDays && item.durationDays > 0) ? '⏳' : '👑';
-}
-
-function buildPublicMarketAisles(guild, guildDb) {
-    const { boostRoles, permanentRoles } = splitMarketRoles(guildDb.marketRoles);
-    const piyangoKatilimci = Object.keys(guildDb.piyango?.biletler || {}).length;
-    const piyangoHavuz = 500000 + (piyangoKatilimci * 100);
-
-    // 1. MESAJ: Tam Genişlik (Embedsiz) Neon Mağaza Bannerı (#oluştur tarzı)
-    const bannerBuf = renderMarketHeaderBannerPNG({
-        guildName: guild.name,
-        piyangoHavuz,
-        piyangoKatilimci,
-        boostCount: boostRoles.length,
-        permanentCount: permanentRoles.length
-    });
-    const bannerPayload = {
-        content: '',
-        embeds: [],
-        components: [],
-        attachments: [],
-        files: [new AttachmentBuilder(bannerBuf, { name: 'martians-market-banner.png' })]
-    };
-
-    // 2. MESAJ: ⚡ Güçlendirici & Süreli Boost Reyonu
-    let boostPayload = null;
-    if (boostRoles.length > 0) {
-        const boostOptions = [];
-        const boostLines = boostRoles.map((item) => {
-            const role = guild.roles.cache.get(item.roleId);
-            const rName = role ? role.name : 'Silinmiş Rol';
-            const cleanDur = formatCleanMarketDuration(item.durationDays);
-            const bonusLabel = formatMarketBonusLabel(item);
-            const descParts = [`${item.price.toLocaleString('tr-TR')} Papel`, cleanDur];
-            if (bonusLabel) descParts.push(bonusLabel);
-
-            boostOptions.push({
-                label: `${rName} (${cleanDur})`.slice(0, 100),
-                description: descParts.join(' • ').slice(0, 100),
-                value: item.roleId,
-                emoji: getMarketRoleSelectEmoji(item)
-            });
-
-            const bonusPart = bonusLabel ? ` — **${bonusLabel}**` : '';
-            return `> <@&${item.roleId}>${bonusPart}\n> 💰 \`${item.price.toLocaleString('tr-TR')} Papel\`  •  ⏳ **${cleanDur}**`;
-        }).join('\n\n');
-
-        const boostEmbed = new EmbedBuilder()
-            .setColor(0xF59E0B)
-            .setDescription(
-                `### ⚡ Güçlendirici & Süreli Boost Reyonu\n` +
-                `*Aktif olduğu süre boyunca XP, Papel ve \`/gunluk\` kazancını katlayan özel süreli roller.*\n\n` +
-                `${boostLines}`
-            )
-            .setFooter({ text: 'Süreli roller süresi dolduğunda otomatik kaldırılır • Profil kartında aktif boost rozeti görünür' });
-
-        boostPayload = {
-            content: '',
-            embeds: [boostEmbed],
-            files: [],
-            attachments: [],
-            components: [
-                new ActionRowBuilder().addComponents(
-                    new StringSelectMenuBuilder()
-                        .setCustomId('user_buy_market_boost')
-                        .setPlaceholder('⚡ Bir Boost rolü seç ve anında satın al...')
-                        .addOptions(boostOptions.slice(0, 25))
-                )
-            ]
-        };
-    }
-
-    // 3. MESAJ: 👑 Kalıcı Özel Roller & 🎟️ 2027 Piyango Reyonu
-    const permOptions = [];
-    let permSection = '> ⚠️ *Şu anda satışta olan kalıcı bir rol bulunmuyor.*';
-    if (permanentRoles.length > 0) {
-        permSection = permanentRoles.map((item) => {
-            const role = guild.roles.cache.get(item.roleId);
-            const rName = role ? role.name : 'Silinmiş Rol';
-
-            permOptions.push({
-                label: rName.slice(0, 100),
-                description: `${item.price.toLocaleString('tr-TR')} Papel • Kalıcı (Ömür Boyu)`.slice(0, 100),
-                value: item.roleId,
-                emoji: '👑'
-            });
-
-            return `> <@&${item.roleId}> — 💰 \`${item.price.toLocaleString('tr-TR')} Papel\`  •  ♾️ **Kalıcı**`;
-        }).join('\n');
-    }
-
-    const mainEmbed = new EmbedBuilder()
-        .setColor(0x5865F2)
-        .setDescription(
-            `### 👑 Kalıcı Özel Roller Reyonu\n` +
-            `*Bir kez aldığında ömür boyu profilinde kalacak özel sunucu rolleri.*\n\n` +
-            `${permSection}\n\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `### 🎟️ 2027 Yılbaşı Özel — Milli Piyango\n` +
-            `> 🎫 **Bilet Fiyatı:** \`100 Papel\` *(Kişi başı 1 bilet)*\n` +
-            `> 🏆 **Canlı İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*`
-        )
-        .setFooter({ text: 'Bakiyeni ve PNG profil kartını görmek için Profilim butonuna tıkla • Memur Hüsnü', iconURL: guild.iconURL({ dynamic: true }) || undefined })
-        .setTimestamp();
-
-    const mainComponents = [];
-    if (permOptions.length > 0) {
-        mainComponents.push(new ActionRowBuilder().addComponents(
-            new StringSelectMenuBuilder()
-                .setCustomId('user_buy_market_perm')
-                .setPlaceholder('👑 Bir Kalıcı rol seç ve anında satın al...')
-                .addOptions(permOptions.slice(0, 25))
-        ));
-    }
-    mainComponents.push(new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilim').setEmoji('👤').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId('btn_public_market_buy_lottery').setLabel('Piyango Bileti Al (100 Papel)').setEmoji('🎟️').setStyle(ButtonStyle.Danger),
-        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Papel Kazanılır?').setEmoji('ℹ️').setStyle(ButtonStyle.Primary)
-    ));
-
-    const mainPayload = {
-        content: '',
-        embeds: [mainEmbed],
-        files: [],
-        attachments: [],
-        components: mainComponents
-    };
-
-    return { bannerPayload, boostPayload, mainPayload };
-}
-
-async function syncPublicMarketShowcase(guild, db) {
-    if (!guild || !db) return;
-    ensureGuildDB(db, guild.id);
-    const chId = db[guild.id].marketShowcaseChannelId;
-    if (!chId) return;
-
-    const channel = guild.channels.cache.get(chId) || await guild.channels.fetch(chId).catch(() => null);
-    if (!channel || !channel.isTextBased()) return;
-
-    const { bannerPayload, boostPayload, mainPayload } = buildPublicMarketAisles(guild, db[guild.id]);
-    const saved = db[guild.id].marketShowcaseMessages || null;
-
-    // Eski tek-mesaj sisteminden 3-reyonlu sisteme geçerken eski tek mesajı temizle
-    const legacyId = db[guild.id].marketShowcaseMessageId;
-    if (legacyId && (!saved || ![saved.bannerId, saved.boostId, saved.mainId].includes(legacyId))) {
-        const oldMsg = await channel.messages.fetch(legacyId).catch(() => null);
-        if (oldMsg) await oldMsg.delete().catch(() => { });
-        delete db[guild.id].marketShowcaseMessageId;
-    }
-
-    // Mevcut 3 reyon mesajı yerindeyse yerinde düzenle (kanalı kirletme)
-    if (saved && saved.bannerId && saved.mainId) {
-        const bannerMsg = await channel.messages.fetch(saved.bannerId).catch(() => null);
-        const mainMsg = await channel.messages.fetch(saved.mainId).catch(() => null);
-        const boostMsg = saved.boostId ? await channel.messages.fetch(saved.boostId).catch(() => null) : null;
-
-        const boostStateMatches = (Boolean(boostPayload) === Boolean(boostMsg));
-        if (bannerMsg && mainMsg && boostStateMatches) {
-            await bannerMsg.edit(bannerPayload).catch(() => { });
-            if (boostPayload && boostMsg) {
-                await boostMsg.edit(boostPayload).catch(() => { });
-            }
-            await mainMsg.edit(mainPayload).catch(() => { });
-            return;
-        }
-
-        // Sıralama bozulmuşsa eskileri silip 3'ünü temiz sırayla yeniden kur
-        if (bannerMsg) await bannerMsg.delete().catch(() => { });
-        if (boostMsg) await boostMsg.delete().catch(() => { });
-        if (mainMsg) await mainMsg.delete().catch(() => { });
-    }
-
-    try {
-        const sentBanner = await channel.send(bannerPayload);
-        let sentBoost = null;
-        if (boostPayload) {
-            sentBoost = await channel.send(boostPayload);
-        }
-        const sentMain = await channel.send(mainPayload);
-
-        db[guild.id].marketShowcaseMessages = {
-            bannerId: sentBanner.id,
-            boostId: sentBoost ? sentBoost.id : null,
-            mainId: sentMain.id
-        };
-        saveDB(db);
-        addLiveLog(`🏪 [MARKET VİTRİNİ]: #${channel.name} kanalına 3 reyonlu butik market vitrini kuruldu.`);
-    } catch (e) {
-        addLiveLog(`⚠️ [MARKET VİTRİN HATA]: ${e.message}`);
-    }
-}
+// (Market, 3 Reyonlu #market Vitrini & Onaylı Satın Alma motoru ./src/systems/market.js üzerinden yüklendi)
+const syncPublicMarketShowcase = (guild, dbObj) => rawSyncPublicMarketShowcase(guild, dbObj, addLiveLog);
 
 const USER_FETCH_CACHE = new Map(); // userId -> { user, expiresAt }
 const USER_FETCH_TTL_MS = 5 * 60 * 1000;
@@ -2638,168 +2101,7 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
     return { content: '', embeds: [], attachments: [], files: [attachment], components: [tabRow, actionRow], ephemeral: true };
 }
 
-function buildLeaderboardView(guild, guildDb, type = 'xp', targetUserId = null) {
-    const isXP = (type === 'xp');
-
-    if (isXP) {
-        const list = Object.entries(guildDb.users || {})
-            .filter(([_, u]) => (u.xp || 0) > 0 && !u.xpDisabled)
-            .sort((a, b) => (b[1].xp || 0) - (a[1].xp || 0));
-
-        let userRank = null;
-        if (targetUserId) {
-            const idx = list.findIndex(([uid]) => uid === targetUserId);
-            if (idx !== -1) {
-                userRank = { pos: idx + 1, data: list[idx][1] };
-            }
-        }
-
-        const top10 = list.slice(0, 10);
-        let desc = `### 🏆 ${guild.name} — XP & Seviye Liderlik Sıralaması\n` +
-            `*Ses odalarında ve metin kanallarında en aktif olan ilk 10 üyemiz.*\n\n`;
-
-        if (top10.length === 0) {
-            desc += `> ℹ️ *Henüz sunucuda XP kazanmış bir üye bulunmuyor.*\n`;
-        } else {
-            top10.forEach(([uid, u], index) => {
-                const rankNum = index + 1;
-                let medal = `\`#${rankNum}\``;
-                if (rankNum === 1) medal = '🥇 **#1**';
-                else if (rankNum === 2) medal = '🥈 **#2**';
-                else if (rankNum === 3) medal = '🥉 **#3**';
-
-                const lvl = calculateLevel(u.xp || 0);
-                const title = XP_LEVELS.find(l => l.level === lvl)?.title || 'Gezgin';
-                desc += `${medal} <@${uid}> — **${(u.xp || 0).toLocaleString('tr-TR')} XP**\n> 🔰 \`Seviye ${lvl}\` • *${title}*\n\n`;
-            });
-        }
-
-        if (userRank) {
-            const lvl = calculateLevel(userRank.data.xp || 0);
-            desc += `━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-                `🎯 **Sizin Sıranız:** **#${userRank.pos.toLocaleString('tr-TR')}** • **${(userRank.data.xp || 0).toLocaleString('tr-TR')} XP** *(Seviye ${lvl})*`;
-        }
-
-        const embed = new EmbedBuilder()
-            .setColor(0x5865f2)
-            .setDescription(desc)
-            .setThumbnail(guild.iconURL({ dynamic: true }) || null)
-            .setFooter({ text: `${guild.name} • Toplam ${list.length} sıralanan aktif üye`, iconURL: guild.iconURL({ dynamic: true }) || undefined })
-            .setTimestamp();
-
-        const row = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId('lb_show_xp').setLabel('XP Sıralaması').setStyle(ButtonStyle.Primary).setDisabled(true),
-            new ButtonBuilder().setCustomId('lb_show_papel').setLabel('Papel Sıralaması').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('lb_show_voice').setLabel('Ses Sıralaması').setEmoji('🎙️').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('lb_refresh_xp').setLabel('Yenile').setStyle(ButtonStyle.Secondary)
-        );
-
-        return { embeds: [embed], components: [row] };
-    } else if (type === 'voice') {
-        const list = Object.entries(guildDb.users || {})
-            .filter(([_, u]) => (u.voiceSeconds || 0) > 0)
-            .sort((a, b) => (b[1].voiceSeconds || 0) - (a[1].voiceSeconds || 0));
-
-        let userRank = null;
-        if (targetUserId) {
-            const idx = list.findIndex(([uid]) => uid === targetUserId);
-            if (idx !== -1) {
-                userRank = { pos: idx + 1, data: list[idx][1] };
-            }
-        }
-
-        const top10 = list.slice(0, 10);
-        let desc = `### 🎙️ ${guild.name} — Ses Aktiflik Sıralaması\n` +
-            `*Ses kanallarında en fazla vakit geçiren ilk 10 üyemiz.*\n\n`;
-
-        if (top10.length === 0) {
-            desc += `> ℹ️ *Henüz kayıtlı ses süresi bulunan bir üye yok.*\n`;
-        } else {
-            top10.forEach(([uid, u], index) => {
-                const rankNum = index + 1;
-                let medal = `\`#${rankNum}\``;
-                if (rankNum === 1) medal = '🥇 **#1**';
-                else if (rankNum === 2) medal = '🥈 **#2**';
-                else if (rankNum === 3) medal = '🥉 **#3**';
-
-                desc += `${medal} <@${uid}> — **${formatVoiceDuration(u.voiceSeconds || 0)}** 🎧\n\n`;
-            });
-        }
-
-        if (userRank) {
-            desc += `━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-                `🎯 **Sizin Sıranız:** **#${userRank.pos.toLocaleString('tr-TR')}** • Toplam Ses: **${formatVoiceDuration(userRank.data.voiceSeconds || 0)}** 🎧`;
-        }
-
-        const embed = new EmbedBuilder()
-            .setColor(0x06b6d4)
-            .setDescription(desc)
-            .setThumbnail(guild.iconURL({ dynamic: true }) || null)
-            .setFooter({ text: `${guild.name} • Toplam ${list.length} ses aktif üye`, iconURL: guild.iconURL({ dynamic: true }) || undefined })
-            .setTimestamp();
-
-        const row = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId('lb_show_xp').setLabel('XP Sıralaması').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('lb_show_papel').setLabel('Papel Sıralaması').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('lb_show_voice').setLabel('Ses Sıralaması').setEmoji('🎙️').setStyle(ButtonStyle.Primary).setDisabled(true),
-            new ButtonBuilder().setCustomId('lb_refresh_voice').setLabel('Yenile').setStyle(ButtonStyle.Secondary)
-        );
-
-        return { embeds: [embed], components: [row] };
-    } else {
-        const list = Object.entries(guildDb.users || {})
-            .filter(([_, u]) => (u.papel || 0) > 0)
-            .sort((a, b) => (b[1].papel || 0) - (a[1].papel || 0));
-
-        let userRank = null;
-        if (targetUserId) {
-            const idx = list.findIndex(([uid]) => uid === targetUserId);
-            if (idx !== -1) {
-                userRank = { pos: idx + 1, data: list[idx][1] };
-            }
-        }
-
-        const top10 = list.slice(0, 10);
-        let desc = `### 💰 ${guild.name} — Papel Zenginlik Liderlik Sıralaması\n` +
-            `*Cüzdanında en yüksek Papel bakiyesi bulunduran en zengin ilk 10 üyemiz.*\n\n`;
-
-        if (top10.length === 0) {
-            desc += `> ℹ️ *Henüz sunucuda cüzdanında Papel bulunan bir üye yok.*\n`;
-        } else {
-            top10.forEach(([uid, u], index) => {
-                const rankNum = index + 1;
-                let medal = `\`#${rankNum}\``;
-                if (rankNum === 1) medal = '🥇 **#1**';
-                else if (rankNum === 2) medal = '🥈 **#2**';
-                else if (rankNum === 3) medal = '🥉 **#3**';
-
-                const spent = u.spentPapel ? ` *(💸 ${u.spentPapel.toLocaleString('tr-TR')} harcandı)*` : '';
-                desc += `${medal} <@${uid}> — **${(u.papel || 0).toLocaleString('tr-TR')} Papel** 💵${spent}\n\n`;
-            });
-        }
-
-        if (userRank) {
-            desc += `━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-                `🎯 **Sizin Sıranız:** **#${userRank.pos.toLocaleString('tr-TR')}** • Bakiye: **${(userRank.data.papel || 0).toLocaleString('tr-TR')} Papel** 💵`;
-        }
-
-        const embed = new EmbedBuilder()
-            .setColor(0x2ecc71)
-            .setDescription(desc)
-            .setThumbnail(guild.iconURL({ dynamic: true }) || null)
-            .setFooter({ text: `${guild.name} • Toplam ${list.length} Papel sahibi`, iconURL: guild.iconURL({ dynamic: true }) || undefined })
-            .setTimestamp();
-
-        const row = new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setCustomId('lb_show_xp').setLabel('XP Sıralaması').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('lb_show_papel').setLabel('Papel Sıralaması').setStyle(ButtonStyle.Success).setDisabled(true),
-            new ButtonBuilder().setCustomId('lb_show_voice').setLabel('Ses Sıralaması').setEmoji('🎙️').setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder().setCustomId('lb_refresh_papel').setLabel('Yenile').setStyle(ButtonStyle.Secondary)
-        );
-
-        return { embeds: [embed], components: [row] };
-    }
-}
+// (Liderlik sıralaması motoru ./src/systems/leaderboard.js üzerinden yüklendi)
 
 async function buildTopInviteView(guild, timeFilter = 'all') {
     let invites = new Map();
@@ -3013,76 +2315,7 @@ async function buildTopInviteView(guild, timeFilter = 'all') {
 // ============================================================================
 // GEÇİCİ ODA PANEL OLUŞTURUCU (TEMP VOICE UI - EMOJİSİZ TEMİZ YAPI)
 // ============================================================================
-function buildTempVoiceComponents(roomData, showClaim = false) {
-    const selectRow = new ActionRowBuilder().addComponents(
-        new StringSelectMenuBuilder()
-            .setCustomId('vc_privacy_menu')
-            .setPlaceholder('Oda Gizlilik ve Sohbet Ayarları')
-            .addOptions([
-                { label: 'Odayı Kilitle (Lock)', description: 'Sadece izinli (Trust) üyeler odaya bağlanabilir.', value: 'lock' },
-                { label: 'Kilidi Aç (Unlock)', description: 'Herkes odaya bağlanabilir.', value: 'unlock' },
-                { label: 'Görünmez Yap (Invisible)', description: 'Odayı sadece izinli (Trust) üyeler görebilir.', value: 'invisible' },
-                { label: 'Görünür Yap (Visible)', description: 'Odayı sunucudaki herkes görebilir.', value: 'visible' },
-                { label: 'Sohbeti Kapat (Close Chat)', description: 'Oda sohbetine sadece izinli üyeler yazabilir.', value: 'close_chat' },
-                { label: 'Sohbeti Aç (Open Chat)', description: 'Oda sohbetine herkes yazabilir.', value: 'open_chat' }
-            ])
-    );
-
-    const row1 = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('vc_rename').setLabel('İsim Değiştir').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('vc_limit').setLabel('Kişi Sınırı').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('vc_trust').setLabel('İzin Ver (Trust)').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId('vc_untrust').setLabel('İzni Kaldır').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('vc_kick').setLabel('Odadan At').setStyle(ButtonStyle.Danger)
-    );
-
-    const row2 = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('vc_block').setLabel('Engelle (Block)').setStyle(ButtonStyle.Danger),
-        new ButtonBuilder().setCustomId('vc_unblock').setLabel('Engeli Kaldır').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('vc_claim').setLabel('Sahipliği Al').setStyle(showClaim ? ButtonStyle.Success : ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('vc_transfer').setLabel('Sahipliği Devret').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('vc_delete').setLabel('Odayı Sil').setStyle(ButtonStyle.Danger)
-    );
-
-    return [selectRow, row1, row2];
-}
-
-function buildTempVoiceEmbed(roomData) {
-    return new EmbedBuilder()
-        .setTitle('Ses Odası Kontrol Paneli')
-        .setDescription(
-            `**Oda Sahibi:** <@${roomData.ownerId}>\n` +
-            `**Giriş Durumu:** ${roomData.locked ? 'Kilitli' : 'Açık'} | **Görünürlük:** ${roomData.hidden ? 'Gizli' : 'Görünür'} | **Sohbet:** ${roomData.chatClosed ? 'Kapalı' : 'Açık'}\n\n` +
-            `Odanın gizlilik ayarlarını aşağıdaki menüden, üye ve yetki işlemlerini ise butonlardan yönetebilirsiniz.`
-        )
-        .setColor(0x2b2d31)
-        .setTimestamp();
-}
-
-function buildTempVoiceCreatorPanel() {
-    const embed = new EmbedBuilder()
-        .setTitle('🔊 Özel Ses Odası Oluştur')
-        .setDescription(
-            'Kendinize ait özel bir ses odası oluşturmak için aşağıdaki **"Oda Oluştur"** butonuna tıklayın.\n\n' +
-            '📝 **Nasıl Çalışır?**\n' +
-            '• Butona tıkladığınızda gelen pencereye odanızın adını yazın.\n' +
-            '• Bot sizin için ses odasını anında açar ve (eğer bir sesteyseniz) sizi odaya taşır.\n' +
-            '• Oda içerisindeki kontrol panelinden oda kilidi, kişi sınırı ve üye izinlerini dilediğiniz gibi yönetebilirsiniz.\n\n' +
-            '*(Oda tamamen boşaldığında otomatik olarak silinir.)*'
-        )
-        .setColor(0x5865F2)
-        .setFooter({ text: 'Memur Hüsnü • Geçici Ses Odası Sistemi' });
-
-    const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setCustomId('btn_temp_vc_create')
-            .setLabel('Oda Oluştur')
-            .setEmoji('🔊')
-            .setStyle(ButtonStyle.Success)
-    );
-
-    return { embeds: [embed], components: [row] };
-}
+// (Geçici Ses Odası panel yardımcıları ./src/systems/tempVoice.js üzerinden yüklendi)
 
 // Otomatik Tahliye ve Hayalet Geçici Oda Süpürücü Döngüsü (Her 30 saniyede bir çalışır)
 setInterval(() => {
@@ -3225,59 +2458,9 @@ client.once('ready', async () => {
         // Hayalet Geçici Oda Temizliği (Bot kapalıyken boşalmış odaları temizler)
         ensureGuildDB(db, guild.id);
 
-        // Tek seferlik Martians ygiido -50.000 XP düzeltmesi (RAM/Shutdown ezilmesini önler)
-        if (guild.id === '1538928601951633599') {
-            const yUser = db[guild.id].users['810509659559165992'];
-            if (yUser && !yUser.xp50kGeriAlindi2026) {
-                yUser.xp = Math.max(0, (yUser.xp || 0) - 50000);
-                yUser.level = calculateLevel(yUser.xp);
-                yUser.xp50kGeriAlindi2026 = true;
-                dbUpdated = true;
-            }
-
-            // Tek seferlik Martians hayalet / sunucudan ayrılmış kullanıcı kayıt temizliği
-            if (!db[guild.id].ghostUsersCleanedDec2026) {
-                try {
-                    const liveMembers = await guild.members.fetch();
-                    const liveIds = new Set(liveMembers.keys());
-                    let removedCount = 0;
-                    for (const uid of Object.keys(db[guild.id].users)) {
-                        if (!liveIds.has(uid)) {
-                            delete db[guild.id].users[uid];
-                            removedCount++;
-                        }
-                    }
-                    db[guild.id].ghostUsersCleanedDec2026 = true;
-                    dbUpdated = true;
-                    addLiveLog(`🧹 [DB TEMİZLİK]: MARTIANS sunucusunda artık bulunmayan ${removedCount} hayalet kullanıcı kaydı temizlendi.`);
-                } catch (e) { }
-            }
-
-            // #market sabit vitrin mesajını gönder / güncel tut
+        // #market sabit vitrin mesajını gönder / güncel tut
+        if (db[guild.id].marketShowcaseChannelId) {
             await syncPublicMarketShowcase(guild, db).catch(() => { });
-
-            // Tek seferlik Martians hayalet / sunucudan ayrılmış kullanıcı kayıt temizliği
-            if (!db[guild.id].ghostUsersCleanedDec2026) {
-                try {
-                    const liveMembers = await guild.members.fetch();
-                    const liveIds = new Set(liveMembers.keys());
-                    let removedCount = 0;
-                    for (const uid of Object.keys(db[guild.id].users)) {
-                        if (!liveIds.has(uid)) {
-                            delete db[guild.id].users[uid];
-                            removedCount++;
-                        }
-                    }
-                    db[guild.id].ghostUsersCleanedDec2026 = true;
-                    dbUpdated = true;
-                    addLiveLog(`🧹 [DB TEMİZLİK]: MARTIANS sunucusunda artık bulunmayan ${removedCount} hayalet kullanıcı kaydı temizlendi.`);
-                } catch (e) { }
-            }
-
-            // #market sabit vitrin mesajını gönder / güncel tut
-            if (db[guild.id].marketShowcaseChannelId) {
-                await syncPublicMarketShowcase(guild, db).catch(() => { });
-            }
         }
 
         // Mevcut botları ve sunucu sahibini otomatik olarak beyaz listeye ekle
@@ -3339,45 +2522,6 @@ client.once('ready', async () => {
     }
 
     if (dbUpdated) saveDB(db);
-
-    // Tek Seferlik Martians XP Telafisi (Dün yaşanan bug telafisi)
-    const martiansGuildId = '1538928601951633599';
-    if (db[martiansGuildId]) {
-        const mGuild = client.guilds.cache.get(martiansGuildId);
-        if (mGuild) {
-            mGuild.members.fetch().then(async members => {
-                let count = 0;
-                let updated = false;
-                for (const [, m] of members) {
-                    if (m.user.bot) continue;
-                    if (!db[martiansGuildId].users) db[martiansGuildId].users = {};
-                    if (!db[martiansGuildId].users[m.id]) {
-                        db[martiansGuildId].users[m.id] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0, xp: 0, level: 0, papel: 0 };
-                    }
-                    const uData = db[martiansGuildId].users[m.id];
-                    if (!uData.martiansBugTelafi5k15k) {
-                        uData.martiansBugTelafi5k15k = true;
-                        const addXp = (m.id === '810509659559165992') ? 15000 : 5000;
-                        uData.xp = (uData.xp || 0) + addXp;
-                        const newLvl = calculateLevel(uData.xp);
-                        if (newLvl > (uData.level || 0)) {
-                            uData.level = newLvl;
-                            const roleId = db[martiansGuildId]?.levelRoles?.[String(newLvl)];
-                            if (roleId) {
-                                await m.roles.add(roleId).catch(() => { });
-                            }
-                        }
-                        count++;
-                        updated = true;
-                    }
-                }
-                if (updated) {
-                    saveDB(db);
-                    addLiveLog(`✅ [XP TELAFİSİ]: Martians sunucusunda ${count} üyeye XP telafisi verildi (ygiido +15000, diğerleri +5000).`);
-                }
-            }).catch(err => addLiveLog(`[XP TELAFİSİ HATA]: ${err.message}`));
-        }
-    }
 
     // Bot açıldıktan 5 saniye sonra yayın kontrollerini anında başlat
     setTimeout(() => {
@@ -5620,74 +4764,11 @@ client.on('interactionCreate', async interaction => {
             if (interaction.customId === 'user_buy_market_role' || interaction.customId === 'user_buy_market_boost' || interaction.customId === 'user_buy_market_perm') {
                 ensureGuildDB(db, guildId);
                 const targetRoleId = interaction.values[0];
-                const marketRoles = db[guildId].marketRoles || [];
-                const item = marketRoles.find(r => r.roleId === targetRoleId);
-
-                if (!item) {
-                    return interaction.reply({ content: '❌ Bu rol artık markette satışta değil.', ephemeral: true });
+                const result = buildMarketPurchaseConfirm(interaction.guild, db[guildId], interaction.member, interaction.user, targetRoleId);
+                if (result.error) {
+                    return interaction.reply({ content: result.error, ephemeral: true });
                 }
-
-                if (interaction.member.roles.cache.has(targetRoleId)) {
-                    return interaction.reply({ content: '⚠️ Zaten bu role sahipsiniz!', ephemeral: true });
-                }
-
-                if (!db[guildId].users[interaction.user.id]) {
-                    db[guildId].users[interaction.user.id] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0 };
-                }
-                const uData = db[guildId].users[interaction.user.id];
-                if (uData.papel === undefined) uData.papel = 0;
-                if (uData.spentPapel === undefined) uData.spentPapel = 0;
-
-                if (uData.papel < item.price) {
-                    return interaction.reply({
-                        content: `❌ Yetersiz bakiye! Bu rolü satın almak için **${item.price.toLocaleString('tr-TR')} Papel** gerekiyor. Mevcut bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**.`,
-                        ephemeral: true
-                    });
-                }
-
-                uData.papel -= item.price;
-                uData.spentPapel += item.price;
-
-                const isTemporary = item.durationDays && item.durationDays > 0;
-                let expiresAt = null;
-
-                if (isTemporary) {
-                    expiresAt = Date.now() + (item.durationDays * 24 * 60 * 60 * 1000);
-                    if (!Array.isArray(db[guildId].tempUserRoles)) db[guildId].tempUserRoles = [];
-                    // Varsa eski kaydı temizle
-                    db[guildId].tempUserRoles = db[guildId].tempUserRoles.filter(tr => !(tr.userId === interaction.user.id && tr.roleId === targetRoleId));
-                    db[guildId].tempUserRoles.push({
-                        userId: interaction.user.id,
-                        roleId: targetRoleId,
-                        expiresAt: expiresAt,
-                        purchasedAt: Date.now()
-                    });
-                }
-
-                saveDB(db);
-
-                try {
-                    await interaction.member.roles.add(targetRoleId);
-                    const durText = isTemporary ? `\n⏳ **Süre:** **${formatDurationLabel(item.durationDays)}** (Süre bittiğinde otomatik kaldırılacaktır)` : '\n♾️ **Süre:** **Kalıcı**';
-                    const bonusLbl = formatMarketBonusLabel(item);
-                    const bonusText = bonusLbl ? `\n✨ **Aktif Özellik:** **${bonusLbl}** *(Rol sende olduğu sürece otomatik işler)*` : '';
-                    return interaction.reply({
-                        content: `🎉 Tebrikler! **${item.price.toLocaleString('tr-TR')} Papel** karşılığında <@&${targetRoleId}> rolünü başarıyla satın aldınız!${durText}${bonusText}\n💵 Kalan Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
-                        ephemeral: true
-                    });
-                } catch (err) {
-                    // Rol verilemezse bakiyeyi iade et
-                    uData.papel += item.price;
-                    uData.spentPapel -= item.price;
-                    if (isTemporary && Array.isArray(db[guildId].tempUserRoles)) {
-                        db[guildId].tempUserRoles = db[guildId].tempUserRoles.filter(tr => !(tr.userId === interaction.user.id && tr.roleId === targetRoleId));
-                    }
-                    saveDB(db);
-                    return interaction.reply({
-                        content: `❌ Rol verilirken bir hata oluştu (Yetki sırası hatası olabilir). Papel bakiyenizden düşülmedi. Hata: ${err.message}`,
-                        ephemeral: true
-                    });
-                }
+                return interaction.reply(result.payload);
             }
 
             if (interaction.customId === 'select_radio_muzik' || interaction.customId === 'select_radio_haber') {
@@ -6821,6 +5902,19 @@ client.on('interactionCreate', async interaction => {
             }
 
             // --- PROFİL VE MARKET BUTONLARI ---
+            if (customId.startsWith('btn_confirm_buy_role_')) {
+                const targetRoleId = customId.replace('btn_confirm_buy_role_', '');
+                return executeMarketRolePurchase(interaction, db, guildId, targetRoleId);
+            }
+
+            if (customId === 'btn_cancel_buy_role') {
+                return interaction.update({
+                    content: '❌ Satın alma işlemi iptal edildi. Bakiyenizden herhangi bir Papel düşülmedi.',
+                    embeds: [],
+                    components: []
+                }).catch(() => { });
+            }
+
             if (customId === 'btn_market_my_profile') {
                 await interaction.deferReply({ ephemeral: true }).catch(() => { });
                 ensureGuildDB(db, guildId);
@@ -9561,24 +8655,6 @@ if (!botToken) {
         isLoggingIn = true;
         try {
             await initMongoDB();
-            // Tek seferlik ses geçmişi kurtarma (canlı ses oturumu nedeniyle ezilen aktif üyeler için)
-            const bootDb = getDB();
-            const gMartians = bootDb['1538928601951633599'];
-            if (gMartians && gMartians.users) {
-                const voiceBaselines = {
-                    '767134521262080022': 1059663,
-                    '1386808277735702528': 826227,
-                    '465195053422215178': 749795
-                };
-                let fixedVoice = false;
-                for (const [uid, minSecs] of Object.entries(voiceBaselines)) {
-                    if (gMartians.users[uid] && (gMartians.users[uid].voiceSeconds || 0) < minSecs) {
-                        gMartians.users[uid].voiceSeconds = (gMartians.users[uid].voiceSeconds || 0) + minSecs;
-                        fixedVoice = true;
-                    }
-                }
-                if (fixedVoice) saveDB(bootDb);
-            }
             addLiveLog('Discord Gateway bağlantısı başlatılıyor...');
             await client.login(botToken);
             addLiveLog('✅ client.login() başarıyla tamamlandı.');
