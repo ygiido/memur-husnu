@@ -9435,7 +9435,8 @@ if (!botToken) {
         try {
             await initMongoDB();
             // Tek seferlik ses geçmişi kurtarma (canlı ses oturumu nedeniyle ezilen aktif üyeler için)
-            const gMartians = db['1538928601951633599'];
+            const bootDb = loadDB();
+            const gMartians = bootDb['1538928601951633599'];
             if (gMartians && gMartians.users) {
                 const voiceBaselines = {
                     '767134521262080022': 1059663,
@@ -9449,7 +9450,7 @@ if (!botToken) {
                         fixedVoice = true;
                     }
                 }
-                if (fixedVoice) saveDB(db);
+                if (fixedVoice) saveDB(bootDb);
             }
             addLiveLog('Discord Gateway bağlantısı başlatılıyor...');
             await client.login(botToken);
