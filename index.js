@@ -17,6 +17,7 @@ const {
 } = require('discord.js');
 const fs = require('fs');
 const { renderProfileCardPNG } = require('./profileCard');
+const { renderMarketHeaderBannerPNG } = require('./marketBanner');
 const http = require('http');
 const { spawn, execFile } = require('child_process');
 const { Readable } = require('stream');
@@ -2286,88 +2287,161 @@ function buildMarketView(guild, guildDb, user) {
     return { embeds: [embed], components, ephemeral: true };
 }
 
-function buildPublicMarketShowcase(guild, guildDb) {
-    const marketRoles = guildDb.marketRoles || [];
+function formatCleanMarketDuration(days) {
+    if (!days || days <= 0) return 'Kalıcı';
+    if (days === 7) return '1 Hafta';
+    if (days === 14) return '2 Hafta';
+    if (days === 30) return '1 Ay';
+    return `${days} Gün`;
+}
+
+function splitMarketRoles(marketRoles = []) {
+    const list = Array.isArray(marketRoles) ? marketRoles : [];
+    const isBoostOrTimed = (item) =>
+        (Number(item.xpMultiplier) || 1) > 1 ||
+        (Number(item.papelMultiplier) || 1) > 1 ||
+        (Number(item.durationDays) || 0) > 0;
+
+    const boostRoles = list.filter(isBoostOrTimed).sort((a, b) => (a.price || 0) - (b.price || 0));
+    const permanentRoles = list.filter(item => !isBoostOrTimed(item)).sort((a, b) => (a.price || 0) - (b.price || 0));
+    return { boostRoles, permanentRoles };
+}
+
+function getMarketRoleSelectEmoji(item) {
+    const xpM = Number(item.xpMultiplier) || 1;
+    const papelM = Number(item.papelMultiplier) || 1;
+    if (xpM > 1 && papelM > 1) return '🌟';
+    if (xpM > 1) return '⚡';
+    if (papelM > 1) return '💵';
+    return (item.durationDays && item.durationDays > 0) ? '⏳' : '👑';
+}
+
+function buildPublicMarketAisles(guild, guildDb) {
+    const { boostRoles, permanentRoles } = splitMarketRoles(guildDb.marketRoles);
     const piyangoKatilimci = Object.keys(guildDb.piyango?.biletler || {}).length;
     const piyangoHavuz = 500000 + (piyangoKatilimci * 100);
 
-    const selectOptions = [];
-    let marketListing = '';
+    // 1. MESAJ: Tam Genişlik (Embedsiz) Neon Mağaza Bannerı (#oluştur tarzı)
+    const bannerBuf = renderMarketHeaderBannerPNG({
+        guildName: guild.name,
+        piyangoHavuz,
+        piyangoKatilimci,
+        boostCount: boostRoles.length,
+        permanentCount: permanentRoles.length
+    });
+    const bannerPayload = {
+        content: '',
+        embeds: [],
+        components: [],
+        attachments: [],
+        files: [new AttachmentBuilder(bannerBuf, { name: 'martians-market-banner.png' })]
+    };
 
-    if (marketRoles.length === 0) {
-        marketListing = '> ⚠️ *Şu anda markette satışta olan aktif bir rol bulunmuyor.*';
-    } else {
-        marketListing = marketRoles.map((item, idx) => {
+    // 2. MESAJ: ⚡ Güçlendirici & Süreli Boost Reyonu
+    let boostPayload = null;
+    if (boostRoles.length > 0) {
+        const boostOptions = [];
+        const boostLines = boostRoles.map((item) => {
             const role = guild.roles.cache.get(item.roleId);
             const rName = role ? role.name : 'Silinmiş Rol';
-            const durTag = formatDurationLabel(item.durationDays);
-            const isTemp = item.durationDays && item.durationDays > 0;
-            const durDisplay = isTemp ? `⏳ **${durTag}** *(Süre bitince otomatik kaldırılır)*` : '♾️ **Kalıcı (Ömür Boyu)**';
+            const cleanDur = formatCleanMarketDuration(item.durationDays);
             const bonusLabel = formatMarketBonusLabel(item);
-            const descBonus = bonusLabel ? ` • ${bonusLabel}` : '';
+            const descParts = [`${item.price.toLocaleString('tr-TR')} Papel`, cleanDur];
+            if (bonusLabel) descParts.push(bonusLabel);
 
-            selectOptions.push({
-                label: `${isTemp ? `${durTag} ` : ''}${rName}`.slice(0, 100),
-                description: `${item.price.toLocaleString('tr-TR')} Papel — ${durTag}${descBonus}`.slice(0, 100),
+            boostOptions.push({
+                label: `${rName} (${cleanDur})`.slice(0, 100),
+                description: descParts.join(' • ').slice(0, 100),
                 value: item.roleId,
-                emoji: isTemp ? '⏳' : '👑'
+                emoji: getMarketRoleSelectEmoji(item)
             });
 
-            if (bonusLabel) {
-                return (
-                    `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
-                    `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
-                    `> ├ ✨ **Özellik:** **${bonusLabel}**\n` +
-                    `> └ ⏱️ **Kullanım:** ${durDisplay}`
-                );
-            }
-            return (
-                `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
-                `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
-                `> └ ⏱️ **Kullanım:** ${durDisplay}`
-            );
+            const bonusPart = bonusLabel ? ` — **${bonusLabel}**` : '';
+            return `> <@&${item.roleId}>${bonusPart}\n> 💰 \`${item.price.toLocaleString('tr-TR')} Papel\`  •  ⏳ **${cleanDur}**`;
         }).join('\n\n');
+
+        const boostEmbed = new EmbedBuilder()
+            .setColor(0xF59E0B)
+            .setDescription(
+                `### ⚡ Güçlendirici & Süreli Boost Reyonu\n` +
+                `*Aktif olduğu süre boyunca XP, Papel ve \`/gunluk\` kazancını katlayan özel süreli roller.*\n\n` +
+                `${boostLines}`
+            )
+            .setFooter({ text: 'Süreli roller süresi dolduğunda otomatik kaldırılır • Profil kartında aktif boost rozeti görünür' });
+
+        boostPayload = {
+            content: '',
+            embeds: [boostEmbed],
+            files: [],
+            attachments: [],
+            components: [
+                new ActionRowBuilder().addComponents(
+                    new StringSelectMenuBuilder()
+                        .setCustomId('user_buy_market_boost')
+                        .setPlaceholder('⚡ Bir Boost rolü seç ve anında satın al...')
+                        .addOptions(boostOptions.slice(0, 25))
+                )
+            ]
+        };
     }
 
-    const embed = new EmbedBuilder()
-        .setAuthor({ name: `${guild.name} • Sunucu Papel Marketi`, iconURL: guild.iconURL({ dynamic: true }) || undefined })
-        .setTitle('🏪 MARTIANS Mağaza & Rol Vitrini')
+    // 3. MESAJ: 👑 Kalıcı Özel Roller & 🎟️ 2027 Piyango Reyonu
+    const permOptions = [];
+    let permSection = '> ⚠️ *Şu anda satışta olan kalıcı bir rol bulunmuyor.*';
+    if (permanentRoles.length > 0) {
+        permSection = permanentRoles.map((item) => {
+            const role = guild.roles.cache.get(item.roleId);
+            const rName = role ? role.name : 'Silinmiş Rol';
+
+            permOptions.push({
+                label: rName.slice(0, 100),
+                description: `${item.price.toLocaleString('tr-TR')} Papel • Kalıcı (Ömür Boyu)`.slice(0, 100),
+                value: item.roleId,
+                emoji: '👑'
+            });
+
+            return `> <@&${item.roleId}> — 💰 \`${item.price.toLocaleString('tr-TR')} Papel\`  •  ♾️ **Kalıcı**`;
+        }).join('\n');
+    }
+
+    const mainEmbed = new EmbedBuilder()
         .setColor(0x5865F2)
         .setDescription(
-            `Sunucuda sohbet ederek, seste vakit geçirerek ve etkinliklere katılarak biriktirdiğin **Papel**'lerle aşağıdaki özel rollerden ve fırsatlardan yararlanabilirsin!\n\n` +
+            `### 👑 Kalıcı Özel Roller Reyonu\n` +
+            `*Bir kez aldığında ömür boyu profilinde kalacak özel sunucu rolleri.*\n\n` +
+            `${permSection}\n\n` +
             `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `### 🎟️ 2027 Yılbaşı Özel Ürünü — Milli Piyango\n` +
+            `### 🎟️ 2027 Yılbaşı Özel — Milli Piyango\n` +
             `> 🎫 **Bilet Fiyatı:** \`100 Papel\` *(Kişi başı 1 bilet)*\n` +
-            `> 🏆 **Canlı İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*\n\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `### 🛍️ Satışta Olan Roller & Ayrıcalıklar\n\n` +
-            `${marketListing}\n\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `💡 **Nasıl Kullanılır?**\n` +
-            `• Aşağıdaki menüden almak istediğin rolü seç, bakiyen yeterliyse rol anında profiline tanımlanır.\n` +
-            `• **👤 Profilim** butonuna tıklayarak güncel Papel bakiyeni ve PNG profil kartını **sadece sana özel** görüntüleyebilirsin.`
+            `> 🏆 **Canlı İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*`
         )
-        .setThumbnail(guild.iconURL({ dynamic: true, size: 256 }) || undefined)
-        .setFooter({ text: 'Bu vitrin yeni ürün eklendiğinde otomatik güncellenir • Memur Hüsnü' })
+        .setFooter({ text: 'Bakiyeni ve PNG profil kartını görmek için Profilim butonuna tıkla • Memur Hüsnü', iconURL: guild.iconURL({ dynamic: true }) || undefined })
         .setTimestamp();
 
-    const components = [];
-    if (selectOptions.length > 0) {
-        components.push(new ActionRowBuilder().addComponents(
+    const mainComponents = [];
+    if (permOptions.length > 0) {
+        mainComponents.push(new ActionRowBuilder().addComponents(
             new StringSelectMenuBuilder()
-                .setCustomId('user_buy_market_role')
-                .setPlaceholder('🛒 Satın almak istediğin rolü seç...')
-                .addOptions(selectOptions.slice(0, 25))
+                .setCustomId('user_buy_market_perm')
+                .setPlaceholder('👑 Bir Kalıcı rol seç ve anında satın al...')
+                .addOptions(permOptions.slice(0, 25))
         ));
     }
-
-    components.push(new ActionRowBuilder().addComponents(
+    mainComponents.push(new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilim').setEmoji('👤').setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId('btn_public_market_buy_lottery').setLabel('Piyango Bileti Al (100 Papel)').setEmoji('🎟️').setStyle(ButtonStyle.Danger),
         new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Papel Kazanılır?').setEmoji('ℹ️').setStyle(ButtonStyle.Primary)
     ));
 
-    return { embeds: [embed], components };
+    const mainPayload = {
+        content: '',
+        embeds: [mainEmbed],
+        files: [],
+        attachments: [],
+        components: mainComponents
+    };
+
+    return { bannerPayload, boostPayload, mainPayload };
 }
 
 async function syncPublicMarketShowcase(guild, db) {
@@ -2379,22 +2453,54 @@ async function syncPublicMarketShowcase(guild, db) {
     const channel = guild.channels.cache.get(chId) || await guild.channels.fetch(chId).catch(() => null);
     if (!channel || !channel.isTextBased()) return;
 
-    const payload = buildPublicMarketShowcase(guild, db[guild.id]);
-    const existingMsgId = db[guild.id].marketShowcaseMessageId;
+    const { bannerPayload, boostPayload, mainPayload } = buildPublicMarketAisles(guild, db[guild.id]);
+    const saved = db[guild.id].marketShowcaseMessages || null;
 
-    if (existingMsgId) {
-        const existingMsg = await channel.messages.fetch(existingMsgId).catch(() => null);
-        if (existingMsg) {
-            await existingMsg.edit({ files: [], attachments: [], ...payload }).catch(() => { });
+    // Eski tek-mesaj sisteminden 3-reyonlu sisteme geçerken eski tek mesajı temizle
+    const legacyId = db[guild.id].marketShowcaseMessageId;
+    if (legacyId && (!saved || ![saved.bannerId, saved.boostId, saved.mainId].includes(legacyId))) {
+        const oldMsg = await channel.messages.fetch(legacyId).catch(() => null);
+        if (oldMsg) await oldMsg.delete().catch(() => { });
+        delete db[guild.id].marketShowcaseMessageId;
+    }
+
+    // Mevcut 3 reyon mesajı yerindeyse yerinde düzenle (kanalı kirletme)
+    if (saved && saved.bannerId && saved.mainId) {
+        const bannerMsg = await channel.messages.fetch(saved.bannerId).catch(() => null);
+        const mainMsg = await channel.messages.fetch(saved.mainId).catch(() => null);
+        const boostMsg = saved.boostId ? await channel.messages.fetch(saved.boostId).catch(() => null) : null;
+
+        const boostStateMatches = (Boolean(boostPayload) === Boolean(boostMsg));
+        if (bannerMsg && mainMsg && boostStateMatches) {
+            await bannerMsg.edit(bannerPayload).catch(() => { });
+            if (boostPayload && boostMsg) {
+                await boostMsg.edit(boostPayload).catch(() => { });
+            }
+            await mainMsg.edit(mainPayload).catch(() => { });
             return;
         }
+
+        // Sıralama bozulmuşsa eskileri silip 3'ünü temiz sırayla yeniden kur
+        if (bannerMsg) await bannerMsg.delete().catch(() => { });
+        if (boostMsg) await boostMsg.delete().catch(() => { });
+        if (mainMsg) await mainMsg.delete().catch(() => { });
     }
 
     try {
-        const sent = await channel.send(payload);
-        db[guild.id].marketShowcaseMessageId = sent.id;
+        const sentBanner = await channel.send(bannerPayload);
+        let sentBoost = null;
+        if (boostPayload) {
+            sentBoost = await channel.send(boostPayload);
+        }
+        const sentMain = await channel.send(mainPayload);
+
+        db[guild.id].marketShowcaseMessages = {
+            bannerId: sentBanner.id,
+            boostId: sentBoost ? sentBoost.id : null,
+            mainId: sentMain.id
+        };
         saveDB(db);
-        addLiveLog(`🏪 [MARKET VİTRİNİ]: #${channel.name} kanalına sabit market mesajı gönderildi.`);
+        addLiveLog(`🏪 [MARKET VİTRİNİ]: #${channel.name} kanalına 3 reyonlu butik market vitrini kuruldu.`);
     } catch (e) {
         addLiveLog(`⚠️ [MARKET VİTRİN HATA]: ${e.message}`);
     }
@@ -5490,7 +5596,7 @@ client.on('interactionCreate', async interaction => {
                 return interaction.update(buildEkonomiDashboard(db[guildId]));
             }
 
-            if (interaction.customId === 'user_buy_market_role') {
+            if (interaction.customId === 'user_buy_market_role' || interaction.customId === 'user_buy_market_boost' || interaction.customId === 'user_buy_market_perm') {
                 ensureGuildDB(db, guildId);
                 const targetRoleId = interaction.values[0];
                 const marketRoles = db[guildId].marketRoles || [];
