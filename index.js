@@ -2593,6 +2593,7 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
         piyangoBilet,
         bio: userBio,
         boostBadges,
+        xpMult,
         guildName: guild.name,
         activeTab
     });

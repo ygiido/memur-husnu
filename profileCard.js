@@ -109,6 +109,7 @@ async function renderProfileCardPNG(data) {
         bio = '',
         badges = [],
         boostBadges = [],
+        xpMult = 1,
         guildName = 'MARTIANS',
         activeTab = 'genel'
     } = data;
@@ -377,12 +378,35 @@ async function renderProfileCardPNG(data) {
             value: title,
             subtext: `Seviye ${level}  •  ${totalRanked} üye arasında`
         });
+        // Sonraki seviye için tahmini mesaj / ses süresi hesabı (aktif 2x XP çarpanı dahil)
+        const activeXpMult = Math.max(1, Number(xpMult) || 1);
+        const remXpForNext = Math.max(0, nextXp - xp);
+        let nextCardLabel = activeXpMult > 1 ? 'SONRAKİ SEVİYE (2X XP)' : 'SONRAKİ SEVİYE TAHMİNİ';
+        let nextCardValue = 'Zirvedesin!';
+        let nextCardSub = 'Maksimum seviyeye ulaşıldı';
+
+        if (isOptedOut) {
+            nextCardLabel = 'SONRAKİ SEVİYE';
+            nextCardValue = 'XP Kapalı';
+            nextCardSub = 'Tahmin için XP sistemini aç';
+        } else if (!isMaxLevel && remXpForNext > 0) {
+            // Ortalama: Mesaj başı 8.5 XP | Ses 90 sn'de 15 XP = saatte 600 XP
+            const estMsgs = Math.max(1, Math.ceil(remXpForNext / (8.5 * activeXpMult)));
+            const estVoiceMins = Math.max(1, Math.ceil((remXpForNext / (600 * activeXpMult)) * 60));
+            const estVoiceStr = estVoiceMins >= 60
+                ? `${Math.round(estVoiceMins / 60).toLocaleString('tr-TR')} sa`
+                : `${estVoiceMins} dk`;
+
+            nextCardValue = `~${estMsgs.toLocaleString('tr-TR')} Mesaj`;
+            nextCardSub = `veya ~${estVoiceStr} Ses`;
+        }
+
         drawStatCard(ctx, {
             x: 642, y: 186, w: 274, h: 96,
             accent: '#a855f7',
-            label: 'AKTİVİTE ÖZETİ',
-            value: `${msgCount.toLocaleString('tr-TR')} Mesaj`,
-            subtext: `Ses: ${voiceStr}  •  ${totalInvites} Davet`
+            label: nextCardLabel,
+            value: nextCardValue,
+            subtext: nextCardSub
         });
 
         // Alt Tam Genişlik Parlayan XP İlerleme Çubuğu Paneli
