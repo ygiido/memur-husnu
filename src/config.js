@@ -1,6 +1,6 @@
 const pkg = require('../package.json');
 
-const BOT_VERSION = `v${pkg.version || '2.3.0'}`;
+const BOT_VERSION = 'v2.3.3.1';
 
 const SUPER_OWNER_ID = (process.env.SUPER_OWNER_ID || '810509659559165992').trim();
 
