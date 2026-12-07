@@ -8655,6 +8655,17 @@ if (!botToken) {
         isLoggingIn = true;
         try {
             await initMongoDB();
+            // Tek seferlik hesyre (Arashi) çekiliş 7.500 XP teslimatı
+            const bootDb = getDB();
+            const hu = bootDb?.['1538928601951633599']?.users?.['465195053422215178'];
+            if (hu && !hu.hesyreCekilis7500XpVerildi) {
+                hu.xp = (hu.xp || 0) + 7500;
+                hu.level = calculateLevel(hu.xp);
+                hu.cekilisWins = (hu.cekilisWins || 0) + 1;
+                hu.cekilisXp = (hu.cekilisXp || 0) + 7500;
+                hu.hesyreCekilis7500XpVerildi = true;
+                saveDB(bootDb);
+            }
             addLiveLog('Discord Gateway bağlantısı başlatılıyor...');
             await client.login(botToken);
             addLiveLog('✅ client.login() başarıyla tamamlandı.');
