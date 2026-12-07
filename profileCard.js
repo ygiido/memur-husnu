@@ -60,7 +60,8 @@ function truncateText(ctx, text, maxWidth) {
     return out + '...';
 }
 
-function drawStatCard(ctx, { x, y, w, h, accent, label, value, subtext }) {
+function drawStatCard(ctx, { x, y, w, h, accent, label, value, subtext, valueSize = 24 }) {
+    const padX = w <= 220 ? 15 : 18;
     ctx.save();
     drawRoundedRect(ctx, x, y, w, h, 18);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
@@ -70,7 +71,7 @@ function drawStatCard(ctx, { x, y, w, h, accent, label, value, subtext }) {
     ctx.stroke();
 
     // Üst ince parlak vurgu çizgisi
-    drawRoundedRect(ctx, x + 18, y, 48, 3.5, 2);
+    drawRoundedRect(ctx, x + padX, y, w <= 220 ? 40 : 48, 3.5, 2);
     ctx.fillStyle = accent;
     ctx.shadowColor = accent;
     ctx.shadowBlur = 10;
@@ -78,20 +79,20 @@ function drawStatCard(ctx, { x, y, w, h, accent, label, value, subtext }) {
     ctx.shadowBlur = 0;
 
     // Küçük başlık
-    ctx.font = '600 11px Poppins';
+    ctx.font = '600 10.5px Poppins';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText(label, x + 18, y + 28);
+    ctx.fillText(truncateText(ctx, label, w - padX * 2), x + padX, y + 28);
 
     // Ana değer
-    ctx.font = '700 24px Poppins';
+    ctx.font = `700 ${valueSize}px Poppins`;
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText(truncateText(ctx, value, w - 36), x + 18, y + 60);
+    ctx.fillText(truncateText(ctx, value, w - padX * 2), x + padX, y + 59);
 
     // Alt açıklama
     if (subtext) {
-        ctx.font = '500 12px Poppins';
+        ctx.font = '500 11.5px Poppins';
         ctx.fillStyle = '#94a3b8';
-        ctx.fillText(truncateText(ctx, subtext, w - 36), x + 18, y + 81);
+        ctx.fillText(truncateText(ctx, subtext, w - padX * 2), x + padX, y + 81);
     }
     ctx.restore();
 }
@@ -393,32 +394,21 @@ async function renderProfileCardPNG(data) {
 
     // 9. Sekmeye Göre Ana İçerik Alanı (y = 186 .. 408)
     if (activeTab === 'genel') {
-        // 3'lü cam istatistik kartı
-        drawStatCard(ctx, {
-            x: 44, y: 186, w: 274, h: 96,
-            accent: '#facc15',
-            label: 'PAPEL CÜZDANI',
-            value: `${papel.toLocaleString('tr-TR')} Papel`,
-            subtext: `Harcanan: ${spentPapel.toLocaleString('tr-TR')} Papel`
-        });
-        drawStatCard(ctx, {
-            x: 343, y: 186, w: 274, h: 96,
-            accent: accentHex,
-            label: 'RÜTBE & UNVAN',
-            value: title,
-            subtext: `Seviye ${level}  •  ${totalRanked} üye arasında`
-        });
-        // Sonraki seviye için tahmini mesaj / ses süresi hesabı (aktif 2x XP çarpanı dahil)
+        // Sonraki seviye için tahmini mesaj & ses süresi hesabı (aktif 2x XP çarpanı dahil)
         const activeXpMult = Math.max(1, Number(xpMult) || 1);
         const remXpForNext = Math.max(0, nextXp - xp);
-        let nextCardLabel = activeXpMult > 1 ? 'SONRAKİ SEVİYE (2X XP)' : 'SONRAKİ SEVİYE TAHMİNİ';
-        let nextCardValue = 'Zirvedesin!';
-        let nextCardSub = 'Maksimum seviyeye ulaşıldı';
+        const xpSubNote = activeXpMult > 1 ? '2x XP ile tahmini' : 'Sonraki seviye için';
+
+        let msgVal = 'Zirvede!';
+        let msgSub = 'Maksimum seviye';
+        let voiceVal = 'Zirvede!';
+        let voiceSub = 'Maksimum seviye';
 
         if (isOptedOut) {
-            nextCardLabel = 'SONRAKİ SEVİYE';
-            nextCardValue = 'XP Kapalı';
-            nextCardSub = 'Tahmin için XP sistemini aç';
+            msgVal = 'Kapalı';
+            msgSub = 'XP sistemi kapalı';
+            voiceVal = 'Kapalı';
+            voiceSub = 'XP sistemi kapalı';
         } else if (!isMaxLevel && remXpForNext > 0) {
             // Ortalama: Mesaj başı 8.5 XP | Ses 90 sn'de 15 XP = saatte 600 XP
             const estMsgs = Math.max(1, Math.ceil(remXpForNext / (8.5 * activeXpMult)));
@@ -427,16 +417,44 @@ async function renderProfileCardPNG(data) {
                 ? `${Math.round(estVoiceMins / 60).toLocaleString('tr-TR')} sa`
                 : `${estVoiceMins} dk`;
 
-            nextCardValue = `~${estMsgs.toLocaleString('tr-TR')} Mesaj`;
-            nextCardSub = `veya ~${estVoiceStr} Ses`;
+            msgVal = `~${estMsgs.toLocaleString('tr-TR')} Mesaj`;
+            msgSub = xpSubNote;
+            voiceVal = `~${estVoiceStr} Ses`;
+            voiceSub = xpSubNote;
         }
 
+        // 4'lü eşit genişlikli cam istatistik kartı (4 x 206px + 3 x 16px = 872px)
         drawStatCard(ctx, {
-            x: 642, y: 186, w: 274, h: 96,
+            x: 44, y: 186, w: 206, h: 96,
+            accent: '#facc15',
+            label: 'PAPEL CÜZDANI',
+            value: `${papel.toLocaleString('tr-TR')} Papel`,
+            subtext: `Harcanan: ${spentPapel.toLocaleString('tr-TR')}`,
+            valueSize: 21
+        });
+        drawStatCard(ctx, {
+            x: 266, y: 186, w: 206, h: 96,
+            accent: accentHex,
+            label: 'RÜTBE & UNVAN',
+            value: title,
+            subtext: `Seviye ${level} • ${totalRanked} üye`,
+            valueSize: 21
+        });
+        drawStatCard(ctx, {
+            x: 488, y: 186, w: 206, h: 96,
             accent: '#a855f7',
-            label: nextCardLabel,
-            value: nextCardValue,
-            subtext: nextCardSub
+            label: 'HEDEF • MESAJ',
+            value: msgVal,
+            subtext: msgSub,
+            valueSize: 21
+        });
+        drawStatCard(ctx, {
+            x: 710, y: 186, w: 206, h: 96,
+            accent: '#06b6d4',
+            label: 'HEDEF • SES',
+            value: voiceVal,
+            subtext: voiceSub,
+            valueSize: 21
         });
 
         // Alt Tam Genişlik Parlayan XP İlerleme Çubuğu Paneli
