@@ -394,35 +394,6 @@ async function renderProfileCardPNG(data) {
 
     // 9. Sekmeye Göre Ana İçerik Alanı (y = 186 .. 408)
     if (activeTab === 'genel') {
-        // Sonraki seviye için tahmini mesaj & ses süresi hesabı (aktif 2x XP çarpanı dahil)
-        const activeXpMult = Math.max(1, Number(xpMult) || 1);
-        const remXpForNext = Math.max(0, nextXp - xp);
-        const xpSubNote = activeXpMult > 1 ? '2x XP ile tahmini' : 'Sonraki seviye için';
-
-        let msgVal = 'Zirvede!';
-        let msgSub = 'Maksimum seviye';
-        let voiceVal = 'Zirvede!';
-        let voiceSub = 'Maksimum seviye';
-
-        if (isOptedOut) {
-            msgVal = 'Kapalı';
-            msgSub = 'XP sistemi kapalı';
-            voiceVal = 'Kapalı';
-            voiceSub = 'XP sistemi kapalı';
-        } else if (!isMaxLevel && remXpForNext > 0) {
-            // Ortalama: Mesaj başı 8.5 XP | Ses 90 sn'de 15 XP = saatte 600 XP
-            const estMsgs = Math.max(1, Math.ceil(remXpForNext / (8.5 * activeXpMult)));
-            const estVoiceMins = Math.max(1, Math.ceil((remXpForNext / (600 * activeXpMult)) * 60));
-            const estVoiceStr = estVoiceMins >= 60
-                ? `${Math.round(estVoiceMins / 60).toLocaleString('tr-TR')} sa`
-                : `${estVoiceMins} dk`;
-
-            msgVal = `~${estMsgs.toLocaleString('tr-TR')} Mesaj`;
-            msgSub = xpSubNote;
-            voiceVal = `~${estVoiceStr} Ses`;
-            voiceSub = xpSubNote;
-        }
-
         // 4'lü eşit genişlikli cam istatistik kartı (4 x 206px + 3 x 16px = 872px)
         drawStatCard(ctx, {
             x: 44, y: 186, w: 206, h: 96,
@@ -443,17 +414,17 @@ async function renderProfileCardPNG(data) {
         drawStatCard(ctx, {
             x: 488, y: 186, w: 206, h: 96,
             accent: '#a855f7',
-            label: 'HEDEF • MESAJ',
-            value: msgVal,
-            subtext: msgSub,
+            label: 'TOPLAM MESAJ',
+            value: `${msgCount.toLocaleString('tr-TR')} Mesaj`,
+            subtext: 'Sohbet aktifliği',
             valueSize: 21
         });
         drawStatCard(ctx, {
             x: 710, y: 186, w: 206, h: 96,
             accent: '#06b6d4',
-            label: 'HEDEF • SES',
-            value: voiceVal,
-            subtext: voiceSub,
+            label: 'TOPLAM SES',
+            value: voiceStr,
+            subtext: 'Ses odası süresi',
             valueSize: 21
         });
 
@@ -540,12 +511,36 @@ async function renderProfileCardPNG(data) {
             value: voiceStr,
             subtext: 'Ses kanallarında geçirilen toplam aktif süre'
         });
+        // Sonraki seviye tahmini (eski Kartopu kutusunun yerine)
+        const activeXpMult = Math.max(1, Number(xpMult) || 1);
+        const remXpForNext = Math.max(0, nextXp - xp);
+        let estLabel = activeXpMult > 1 ? 'SONRAKİ SEVİYE TAHMİNİ (2X XP)' : 'SONRAKİ SEVİYE TAHMİNİ';
+        let estVal = 'Zirvedesin!';
+        let estSub = 'Maksimum seviyeye ulaşıldı';
+
+        if (isOptedOut) {
+            estLabel = 'SONRAKİ SEVİYE TAHMİNİ';
+            estVal = 'XP Kapalı';
+            estSub = 'Tahmin için XP sistemini aç';
+        } else if (!isMaxLevel && remXpForNext > 0) {
+            const estMsgs = Math.max(1, Math.ceil(remXpForNext / (8.5 * activeXpMult)));
+            const estVoiceMins = Math.max(1, Math.ceil((remXpForNext / (600 * activeXpMult)) * 60));
+            const estVoiceStr = estVoiceMins >= 60
+                ? `${Math.round(estVoiceMins / 60).toLocaleString('tr-TR')} sa`
+                : `${estVoiceMins} dk`;
+            estVal = `~${estMsgs.toLocaleString('tr-TR')} Mesaj  •  ~${estVoiceStr} Ses`;
+            estSub = activeXpMult > 1
+                ? 'Aktif 2x XP bonusuyla bir sonraki seviye tahmini'
+                : 'Bir sonraki seviye için ortalama mesaj veya ses süresi';
+        }
+
         drawStatCard(ctx, {
             x: 44, y: 300, w: 424, h: 96,
             accent: '#a855f7',
-            label: 'KARTOPU SAVAŞI (2027 KIŞ)',
-            value: `${kartopuAtilan} Atış  •  ${kartopuIsabet} İsabet`,
-            subtext: kartopuAtilan > 0 ? `İsabet oranı: %${Math.round((kartopuIsabet / kartopuAtilan) * 100)}` : 'Henüz kartopu savaşına katılmadı'
+            label: estLabel,
+            value: estVal,
+            subtext: estSub,
+            valueSize: 21
         });
         drawStatCard(ctx, {
             x: 492, y: 300, w: 424, h: 96,
