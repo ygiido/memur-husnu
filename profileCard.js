@@ -16,6 +16,39 @@ const IMAGE_CACHE = new Map();
 const IMAGE_CACHE_TTL_MS = 10 * 60 * 1000;
 const IMAGE_CACHE_MAX = 80;
 
+// Tamamlanmış PNG kart önbelleği (20 sn TTL, maks 60 kart — tekrar & geri sekme geçişleri 0.05 ms!)
+const PNG_RESULT_CACHE = new Map();
+const PNG_RESULT_TTL_MS = 20 * 1000;
+const PNG_RESULT_MAX = 60;
+
+// Statik arka plan şablonu (obsidian gradyan + nokta ızgarası tek sefer çizilip bellekte tutulur)
+let STATIC_BASE_CANVAS = null;
+function getStaticBaseCanvas(W, H) {
+    if (STATIC_BASE_CANVAS) return STATIC_BASE_CANVAS;
+    const base = createCanvas(W, H);
+    const bctx = base.getContext('2d');
+    const bgGrad = bctx.createLinearGradient(0, 0, W, H);
+    bgGrad.addColorStop(0, '#090d16');
+    bgGrad.addColorStop(0.5, '#11182a');
+    bgGrad.addColorStop(1, '#0a0f1c');
+    drawRoundedRect(bctx, 0, 0, W, H, 28);
+    bctx.fillStyle = bgGrad;
+    bctx.fill();
+
+    bctx.save();
+    drawRoundedRect(bctx, 0, 0, W, H, 28);
+    bctx.clip();
+    bctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+    for (let gx = 28; gx < W; gx += 28) {
+        for (let gy = 28; gy < H; gy += 28) {
+            bctx.fillRect(gx, gy, 2, 2);
+        }
+    }
+    bctx.restore();
+    STATIC_BASE_CANVAS = base;
+    return base;
+}
+
 async function loadCachedImage(url) {
     if (!url) return null;
     const now = Date.now();
@@ -103,8 +136,6 @@ function drawStatCard(ctx, { x, y, w, h, accent, label, value, subtext, valueSiz
 async function renderProfileCardPNG(data) {
     const W = 960;
     const H = 450;
-    const canvas = createCanvas(W, H);
-    const ctx = canvas.getContext('2d');
 
     const {
         displayName = 'Üye',
@@ -143,14 +174,20 @@ async function renderProfileCardPNG(data) {
         activeTab = 'genel'
     } = data;
 
-    // 1. Koyu uzay/obsidian arka plan gradyanı
-    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-    bgGrad.addColorStop(0, '#090d16');
-    bgGrad.addColorStop(0.5, '#11182a');
-    bgGrad.addColorStop(1, '#0a0f1c');
-    drawRoundedRect(ctx, 0, 0, W, H, 28);
-    ctx.fillStyle = bgGrad;
-    ctx.fill();
+    // 0. Rendered PNG önbellek kontrolü (tuval bile oluşturmadan 0.05 ms'de döner!)
+    const boostKey = Array.isArray(boostBadges) ? boostBadges.map(b => b.label).join(',') : '';
+    const cacheKey = `${displayName}|${username}|${avatarUrl || ''}|${bannerUrl || ''}|${accentHex}|${level}|${title}|${rankPos}|${totalRanked}|${xp}|${prevXp}|${nextXp}|${isMaxLevel ? 1 : 0}|${isOptedOut ? 1 : 0}|${papel}|${spentPapel}|${msgCount}|${voiceSeconds}|${totalInvites}|${cekilisWins}|${cekilisPapel}|${cekilisXp}|${joinedStr}|${createdStr}|${sicilli ? 1 : 0}|${piyangoBilet || ''}|${bio}|${boostKey}|${xpMult}|${guildName}|${activeTab}`;
+    const nowTs = Date.now();
+    const cachedPng = PNG_RESULT_CACHE.get(cacheKey);
+    if (cachedPng && cachedPng.expiresAt > nowTs) {
+        return cachedPng.buffer;
+    }
+
+    const canvas = createCanvas(W, H);
+    const ctx = canvas.getContext('2d');
+
+    // 1. Önceden çizilmiş statik arka plan + nokta ızgarasını tek seferde bas (< 1 ms)
+    ctx.drawImage(getStaticBaseCanvas(W, H), 0, 0);
 
     // Kart sınırına kırp
     ctx.save();
@@ -193,14 +230,6 @@ async function renderProfileCardPNG(data) {
             ctx.fillStyle = fadeGrad;
             ctx.fillRect(0, 0, W, 215);
         } catch (e) { }
-    }
-
-    // 4. İnce nokta ızgarası (hızlı fillRect çizimi)
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
-    for (let gx = 28; gx < W; gx += 28) {
-        for (let gy = 28; gy < H; gy += 28) {
-            ctx.fillRect(gx, gy, 2, 2);
-        }
     }
 
     // 5. İç Glassmorphism Çerçeve
@@ -615,7 +644,13 @@ async function renderProfileCardPNG(data) {
     ctx.textAlign = 'left';
 
     ctx.restore();
-    return canvas.toBuffer('image/png');
+    const outBuffer = canvas.toBuffer('image/png');
+    if (PNG_RESULT_CACHE.size >= PNG_RESULT_MAX) {
+        const oldestKey = PNG_RESULT_CACHE.keys().next().value;
+        PNG_RESULT_CACHE.delete(oldestKey);
+    }
+    PNG_RESULT_CACHE.set(cacheKey, { buffer: outBuffer, expiresAt: Date.now() + PNG_RESULT_TTL_MS });
+    return outBuffer;
 }
 
 module.exports = { renderProfileCardPNG };

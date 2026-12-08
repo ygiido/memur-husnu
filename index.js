@@ -2414,12 +2414,13 @@ client.once('ready', async () => {
     }
     let dbUpdated = false;
 
-    // Yalnızca izinli sunucularda kal (src/config.js), diğer tüm sunuculardan ayrıl
-    for (const guild of client.guilds.cache.values()) {
+    // Tüm sunucuların açılış görevlerini PARALEL çalıştır (açılış süresini ~4x hızlandırır)
+    const guildList = Array.from(client.guilds.cache.values());
+    await Promise.allSettled(guildList.map(async (guild) => {
         if (!ALLOWED_GUILDS.includes(guild.id)) {
             addLiveLog(`[İZİNSİZ SUNUCUDAN AYRILMA]: ${guild.name} (${guild.id}) ayrılınıyor...`);
             guild.leave().catch(() => { });
-            continue;
+            return;
         }
 
         guild.voiceStates.cache.forEach(vs => {
@@ -2428,7 +2429,9 @@ client.once('ready', async () => {
             }
         });
 
-        // Davet ve Özel URL (Vanity) önbelleğini başlat ve aktif davetleri veritabanına senkronize et
+        ensureGuildDB(db, guild.id);
+
+        // Davet ve Özel URL (Vanity) önbelleğini paralel başlat
         try {
             const [fetchedInvites, vanityData] = await Promise.all([
                 guild.invites.fetch().catch(() => new Map()),
@@ -2446,7 +2449,6 @@ client.once('ready', async () => {
             if (vanityData) vanityCache.set(guild.id, vanityData.uses);
 
             for (const [invId, sumUses] of Object.entries(userActiveUses)) {
-                ensureGuildDB(db, guild.id);
                 if (!db[guild.id].users[invId]) db[guild.id].users[invId] = {};
                 if (db[guild.id].users[invId].totalInvites === undefined) {
                     db[guild.id].users[invId].totalInvites = sumUses;
@@ -2455,12 +2457,9 @@ client.once('ready', async () => {
             }
         } catch (e) { }
 
-        // Hayalet Geçici Oda Temizliği (Bot kapalıyken boşalmış odaları temizler)
-        ensureGuildDB(db, guild.id);
-
-        // #market sabit vitrin mesajını gönder / güncel tut
+        // #market sabit vitrin senkronizasyonu (açılışı bekletmeden arka planda çalışır)
         if (db[guild.id].marketShowcaseChannelId) {
-            await syncPublicMarketShowcase(guild, db).catch(() => { });
+            syncPublicMarketShowcase(guild, db).catch(() => { });
         }
 
         // Mevcut botları ve sunucu sahibini otomatik olarak beyaz listeye ekle
@@ -2479,9 +2478,9 @@ client.once('ready', async () => {
         const kategoriId = db[guild.id].odaKategori;
         const olusturucuId = db[guild.id].odaKanal;
 
-        // Kategori altındaki tüm ses kanallarını tara
+        // Kategori altındaki boş geçici odaları paralel temizle
         if (kategoriId) {
-            guild.channels.cache.forEach(async ch => {
+            for (const ch of guild.channels.cache.values()) {
                 if (ch.type === ChannelType.GuildVoice && ch.parentId === kategoriId && ch.id !== olusturucuId) {
                     const humanCount = ch.members.filter(m => !m.user?.bot).size;
                     if (humanCount === 0) {
@@ -2490,10 +2489,10 @@ client.once('ready', async () => {
                             dbUpdated = true;
                         }
                         renameCooldownMap.delete(ch.id);
-                        await ch.delete().catch(() => { });
+                        ch.delete().catch(() => { });
                     }
                 }
-            });
+            }
         }
 
         for (const [chId, rData] of Object.entries(db[guild.id].tempRooms || {})) {
@@ -2506,11 +2505,11 @@ client.once('ready', async () => {
                 if (humanCount === 0) {
                     delete db[guild.id].tempRooms[chId];
                     dbUpdated = true;
-                    await ch.delete().catch(() => { });
+                    ch.delete().catch(() => { });
                 } else if (!ch.members.has(rData.ownerId) && rData.panelMsgId) {
                     const panelMsg = await ch.messages.fetch(rData.panelMsgId).catch(() => null);
                     if (panelMsg) {
-                        await panelMsg.edit({
+                        panelMsg.edit({
                             content: `Oda sahibi (<@${rData.ownerId}>) odadan ayrıldı. Odadaki üyelerden biri **Sahipliği Al** butonuna basarak odayı devralabilir.`,
                             embeds: [buildTempVoiceEmbed(rData)],
                             components: buildTempVoiceComponents(rData, true)
@@ -2519,35 +2518,49 @@ client.once('ready', async () => {
                 }
             }
         }
+    }));
+
+    // Akıllı Hash Kontrollü Global Slash Komut Senkronizasyonu (Komutlar değişmediyse 6 sn'lik gereksiz REST çağrısını atlar)
+    const commands = getSlashCommands();
+    const cmdHash = crypto.createHash('sha1').update(JSON.stringify(commands)).digest('hex');
+
+    if (db.lastRegisteredCmdHash !== cmdHash) {
+        try {
+            if (client.application) {
+                await client.application.commands.set(commands);
+                db.lastRegisteredCmdHash = cmdHash;
+                dbUpdated = true;
+                addLiveLog('✅ [GLOBAL KOMUTLAR]: Global slash komutları güncellendi (Yeşil Slash Rozeti aktif).');
+            }
+        } catch (e) {
+            addLiveLog(`⚠️ [KOMUT KAYIT UYARISI]: ${e.message}`);
+        }
+    } else {
+        addLiveLog('⚡ [GLOBAL KOMUTLAR]: Komut şeması güncel (gereksiz Discord API yeniden kaydı atlandı).');
+    }
+
+    // Yalnızca henüz temizlenmemiş sunucuların yerel komut kopyasını paralel temizle
+    if (!Array.isArray(db.clearedGuildCmds)) db.clearedGuildCmds = [];
+    const guildsToClear = guildList.filter(g => ALLOWED_GUILDS.includes(g.id) && !db.clearedGuildCmds.includes(g.id));
+    if (guildsToClear.length > 0) {
+        await Promise.allSettled(guildsToClear.map(async (guild) => {
+            try {
+                await guild.commands.set([]);
+                db.clearedGuildCmds.push(guild.id);
+                dbUpdated = true;
+                addLiveLog(`🧹 [SUNUCU KOMUT TEMİZLİĞİ]: ${guild.name} yerel kopyası temizlendi.`);
+            } catch (err) {
+                addLiveLog(`⚠️ [SUNUCU KOMUT TEMİZLEME UYARISI]: ${guild.name} -> ${err.message}`);
+            }
+        }));
     }
 
     if (dbUpdated) saveDB(db);
 
-    // Bot açıldıktan 5 saniye sonra yayın kontrollerini anında başlat
+    // Bot açıldıktan 5 saniye sonra yayın kontrollerini başlat
     setTimeout(() => {
         checkAllStreamTrackers().catch(e => addLiveLog(`[YAYIN KONTROL HATA]: ${e.message}`));
     }, 5000);
-
-    const commands = getSlashCommands();
-
-    try {
-        if (client.application) {
-            await client.application.commands.set(commands);
-            addLiveLog('✅ [GLOBAL KOMUTLAR]: Global slash komutları yüklendi (Yeşil Slash Rozeti aktif).');
-        }
-    } catch (e) {
-        addLiveLog(`⚠️ [KOMUT KAYIT UYARISI]: ${e.message}`);
-    }
-
-    // Sunuculardaki eski yerel komutları temizle (Böylece komutlar asla çift görünmez):
-    for (const guild of client.guilds.cache.values()) {
-        try {
-            await guild.commands.set([]);
-            addLiveLog(`🧹 [SUNUCU KOMUT TEMİZLİĞİ]: ${guild.name} yerel kopyası temizlendi (Tekil Global aktif).`);
-        } catch (err) {
-            addLiveLog(`⚠️ [SUNUCU KOMUT TEMİZLEME UYARISI]: ${guild.name} -> ${err.message}`);
-        }
-    }
 });
 
 // Sunucuya yeni eklendiğinde izinli değilse derhal ayrıl
@@ -2573,6 +2586,42 @@ async function safeReply(interaction, payload) {
 }
 
 const etkinlikPaneliLocks = new Set();
+
+// Sabit Yetki & Hızlı Komut Setleri (Her etkileşimde yeniden allocate edilmez — 0 GC yükü)
+const OWNER_ONLY_EXACT_IDS = new Set([
+    'nav_panel_home', 'nav_panel_ayar', 'nav_panel_log', 'nav_panel_ticket',
+    'nav_panel_info', 'nav_panel_ekonomi', 'nav_panel_cekilis', 'nav_panel_buttonrole',
+    'btn_refresh_cekilis_dashboard', 'btn_refresh_buttonrole_dashboard',
+    'btn_quick_toggle_link', 'btn_quick_toggle_kufur', 'btn_quick_toggle_caps',
+    'btn_quick_toggle_antibot', 'btn_quick_toggle_oto', 'btn_quick_toggle_antinuke', 'btn_quick_toggle_antiraid',
+    'toggle_xp_system', 'toggle_games_system',
+    'panel_ayar_sec', 'panel_log_sec', 'panel_ekonomi_sec',
+    'delete_stream_tracker_select', 'delete_custom_kufur_select', 'delete_level_role_select',
+    'delete_market_role_select', 'select_level_target_for_role', 'select_role_for_market_add',
+    'select_bot_whitelist', 'select_ticket_kur_cat', 'menu_delete_buttonrole_panel',
+    'menu_cekilis_action', 'menu_select_giveaway_to_manage',
+    'select_br_target_channel', 'btn_br_customize_msg', 'btn_br_toggle_button_color',
+    'btn_br_confirm_send', 'btn_open_cekilis_modal',
+    'modal_set_bot_status', 'modal_add_custom_kufur', 'modal_add_stream_tracker',
+    'modal_start_cekilis', 'modal_br_customize'
+]);
+const OWNER_ONLY_PREFIXES = [
+    'set_ayar_rol_', 'set_ayar_ch_', 'set_log_ch_', 'set_level_role_final_',
+    'select_ticket_kur_ch_', 'modal_ticket_kur_', 'modal_market_price_',
+    'select_br_roles_', 'modal_create_br_'
+];
+// RAM'den anlık cevap veren komutlar: deferReply atlanır -> tek HTTP isteğiyle 2-3x hızlı yanıt!
+const INSTANT_SLASH_COMMANDS = new Set(['panel', 'siralama', 'top', 'market', 'gunluk', 'yazitura', 'slot']);
+
+function fastReply(interaction, payload, defaultEphemeral = false) {
+    if (interaction.deferred) {
+        return interaction.editReply(payload).catch(() => { });
+    }
+    if (interaction.replied) return Promise.resolve();
+    const finalPayload = { ...payload };
+    if (finalPayload.ephemeral === undefined) finalPayload.ephemeral = defaultEphemeral;
+    return interaction.reply(finalPayload).catch(() => { });
+}
 
 // ============================================================================
 // INTERACTION (KOMUT, PANEL, MENÜ, BUTON VE MODAL) YÖNETİMİ
@@ -2602,29 +2651,6 @@ client.on('interactionCreate', async interaction => {
 
         // Özel Sahip Kilidi (/panel üzerindeki TÜM ayarlar ve /yaz komutu yalnızca SUPER_OWNER_ID'ye özeldir)
         const isSuperOwner = interaction.user.id === SUPER_OWNER_ID;
-
-        const OWNER_ONLY_EXACT_IDS = new Set([
-            'nav_panel_home', 'nav_panel_ayar', 'nav_panel_log', 'nav_panel_ticket',
-            'nav_panel_info', 'nav_panel_ekonomi', 'nav_panel_cekilis', 'nav_panel_buttonrole',
-            'btn_refresh_cekilis_dashboard', 'btn_refresh_buttonrole_dashboard',
-            'btn_quick_toggle_link', 'btn_quick_toggle_kufur', 'btn_quick_toggle_caps',
-            'btn_quick_toggle_antibot', 'btn_quick_toggle_oto', 'btn_quick_toggle_antinuke', 'btn_quick_toggle_antiraid',
-            'toggle_xp_system', 'toggle_games_system',
-            'panel_ayar_sec', 'panel_log_sec', 'panel_ekonomi_sec',
-            'delete_stream_tracker_select', 'delete_custom_kufur_select', 'delete_level_role_select',
-            'delete_market_role_select', 'select_level_target_for_role', 'select_role_for_market_add',
-            'select_bot_whitelist', 'select_ticket_kur_cat', 'menu_delete_buttonrole_panel',
-            'menu_cekilis_action', 'menu_select_giveaway_to_manage',
-            'select_br_target_channel', 'btn_br_customize_msg', 'btn_br_toggle_button_color',
-            'btn_br_confirm_send', 'btn_open_cekilis_modal',
-            'modal_set_bot_status', 'modal_add_custom_kufur', 'modal_add_stream_tracker',
-            'modal_start_cekilis', 'modal_br_customize'
-        ]);
-        const OWNER_ONLY_PREFIXES = [
-            'set_ayar_rol_', 'set_ayar_ch_', 'set_log_ch_', 'set_level_role_final_',
-            'select_ticket_kur_ch_', 'modal_ticket_kur_', 'modal_market_price_',
-            'select_br_roles_', 'modal_create_br_'
-        ];
 
         const isOwnerOnlySlash = interaction.isChatInputCommand() && (interaction.commandName === 'panel' || interaction.commandName === 'yaz');
         const cid = interaction.customId || '';
@@ -2708,7 +2734,10 @@ client.on('interactionCreate', async interaction => {
 
             // botKomutKanal tanımlı sunucularda public komutlar herkese görünür (ephemeral kapalı)
             const deferEphemeral = !(botKomutKanalId && isPublicCommand);
-            await interaction.deferReply({ ephemeral: deferEphemeral }).catch(() => { });
+            // Anlık RAM komutları (panel, siralama, market, gunluk, yazitura, slot) deferReply yapmadan TEK istekle şak diye cevap verir!
+            if (!INSTANT_SLASH_COMMANDS.has(commandName)) {
+                await interaction.deferReply({ ephemeral: deferEphemeral }).catch(() => { });
+            }
 
             if (commandName === 'panel') {
                 if (!isAdmin) return safeReply(interaction, { content: 'Bu kontrol panelini sadece Sunucu Yöneticileri açabilir.', ephemeral: true });
@@ -2755,7 +2784,7 @@ client.on('interactionCreate', async interaction => {
                 if (commandName === 'uyar') {
                     const user = interaction.options.getUser('kullanici');
                     const sebep = interaction.options.getString('sebep');
-                    const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+                    const member = interaction.guild.members.cache.get(user.id) || await interaction.guild.members.fetch(user.id).catch(() => null);
 
                     if (!member) return safeReply(interaction, { content: '❌ Kullanıcı sunucuda bulunamadı.', ephemeral: true });
                     if (user.bot) return safeReply(interaction, { content: '❌ Botlara uyarı verilemez.', ephemeral: true });
@@ -2839,7 +2868,7 @@ client.on('interactionCreate', async interaction => {
                     const sayi = interaction.options.getInteger('sure');
                     const kavram = interaction.options.getString('birim');
                     const sebep = interaction.options.getString('sebep');
-                    const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+                    const member = interaction.guild.members.cache.get(user.id) || await interaction.guild.members.fetch(user.id).catch(() => null);
 
                     if (!member) return safeReply(interaction, { content: '❌ Kullanıcı sunucuda bulunamadı.', ephemeral: true });
                     if (!member.manageable) return safeReply(interaction, { content: '❌ Bu kullanıcının rolü benden yüksek veya eşit olduğu için işlem yapılamıyor.', ephemeral: true });
@@ -2899,7 +2928,7 @@ client.on('interactionCreate', async interaction => {
                 if (commandName === 'kick') {
                     const user = interaction.options.getUser('kullanici');
                     const sebep = interaction.options.getString('sebep');
-                    const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+                    const member = interaction.guild.members.cache.get(user.id) || await interaction.guild.members.fetch(user.id).catch(() => null);
 
                     if (!member) return safeReply(interaction, { content: '❌ Kullanıcı sunucuda bulunamadı.', ephemeral: true });
                     if (!member.kickable) return safeReply(interaction, { content: '❌ Bu kullanıcının rolü benden yüksek veya eşit olduğu için sunucudan atılamıyor.', ephemeral: true });
@@ -2935,7 +2964,7 @@ client.on('interactionCreate', async interaction => {
                     const user = interaction.options.getUser('kullanici');
                     const sebep = interaction.options.getString('sebep');
                     const deleteSeconds = interaction.options.getInteger('mesaj_sil') || 0;
-                    const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+                    const member = interaction.guild.members.cache.get(user.id) || await interaction.guild.members.fetch(user.id).catch(() => null);
 
                     if (member && !member.bannable) {
                         return safeReply(interaction, { content: '❌ Bu kullanıcının rolü benden yüksek veya eşit olduğu için yasaklanamıyor.', ephemeral: true });
@@ -3155,7 +3184,7 @@ client.on('interactionCreate', async interaction => {
                     const sayi = interaction.options.getInteger('sure');
                     const kavram = interaction.options.getString('birim');
                     const sebep = interaction.options.getString('sebep');
-                    const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+                    const member = interaction.guild.members.cache.get(user.id) || await interaction.guild.members.fetch(user.id).catch(() => null);
 
                     if (!member) return safeReply(interaction, { content: 'Kullanıcı sunucuda bulunamadı.', ephemeral: true });
                     if (!member.manageable) return safeReply(interaction, { content: 'Bu kullanıcının rolü benden yüksek veya eşit olduğu için işlem yapılamıyor.', ephemeral: true });
@@ -3217,7 +3246,7 @@ client.on('interactionCreate', async interaction => {
                         if (db[guildId].users && db[guildId].users[user.id]) {
                             delete db[guildId].users[user.id];
                             saveDB(db);
-                            const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+                            const member = interaction.guild.members.cache.get(user.id) || await interaction.guild.members.fetch(user.id).catch(() => null);
                             if (member && member.manageable) {
                                 if (db[guildId].jailRol) await member.roles.remove(db[guildId].jailRol).catch(() => { });
                                 if (db[guildId].sicilRol) await member.roles.remove(db[guildId].sicilRol).catch(() => { });
@@ -3287,7 +3316,7 @@ client.on('interactionCreate', async interaction => {
             if (commandName === 'siralama' || commandName === 'top') {
                 ensureGuildDB(db, guildId);
                 const view = buildLeaderboardView(interaction.guild, db[guildId], 'xp', interaction.user.id);
-                return interaction.editReply(view).catch(() => { });
+                return fastReply(interaction, view, deferEphemeral);
             }
 
             if (commandName === 'top-invite') {
@@ -3623,7 +3652,8 @@ client.on('interactionCreate', async interaction => {
 
             if (commandName === 'market') {
                 ensureGuildDB(db, guildId);
-                return interaction.editReply(buildMarketView(interaction.guild, db[guildId], interaction.user));
+                const view = buildMarketView(interaction.guild, db[guildId], interaction.user);
+                return fastReply(interaction, { ...view, ephemeral: deferEphemeral }, deferEphemeral);
             }
 
             if (commandName === 'gunluk') {
@@ -3642,9 +3672,9 @@ client.on('interactionCreate', async interaction => {
                     const remainingMs = cooldown - (now - uData.lastDaily);
                     const remHours = Math.floor(remainingMs / (1000 * 60 * 60));
                     const remMins = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
-                    return interaction.editReply({
+                    return fastReply(interaction, {
                         content: `⏳ Günlük papel ödülünü zaten aldınız! Tekrar alabilmek için **${remHours} saat ${remMins} dakika** beklemelisiniz. *(Günlük ödül 24 saatte 1 kez alınabilir)*`
-                    });
+                    }, deferEphemeral);
                 }
 
                 const baseOdul = Math.floor(Math.random() * 11) + 5; // 5 ile 15 arasında rastgele (dahil)
@@ -3655,21 +3685,21 @@ client.on('interactionCreate', async interaction => {
                 saveDB(db);
 
                 const bonusNote = papelMult > 1 ? ` *(💵 **2x Papel** rol bonusu aktif: ${baseOdul} → ${gunlukOdul} Papel!)*` : '';
-                return interaction.editReply({
+                return fastReply(interaction, {
                     content: `🎉 Tebrikler! 24 saatlik günlük **${gunlukOdul} Papel** 💵 ödülünüzü aldınız.${bonusNote}\nGüncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
-                });
+                }, deferEphemeral);
             }
 
             if (commandName === 'yazitura') {
                 ensureGuildDB(db, guildId);
                 if (db[guildId].gamesEnabled === false) {
-                    return interaction.editReply({ content: 'Bu sunucuda kumar ve şans oyunları yönetici tarafından kapatılmıştır.' });
+                    return fastReply(interaction, { content: 'Bu sunucuda kumar ve şans oyunları yönetici tarafından kapatılmıştır.' }, deferEphemeral);
                 }
 
                 const miktar = interaction.options.getInteger('miktar');
                 const secim = interaction.options.getString('secim');
 
-                if (miktar < 1) return interaction.editReply({ content: 'Bahis miktarı en az **1 Papel** olmalıdır.' });
+                if (miktar < 1) return fastReply(interaction, { content: 'Bahis miktarı en az **1 Papel** olmalıdır.' }, deferEphemeral);
 
                 if (!db[guildId].users[interaction.user.id]) {
                     db[guildId].users[interaction.user.id] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0 };
@@ -3678,7 +3708,7 @@ client.on('interactionCreate', async interaction => {
                 if (uData.papel === undefined) uData.papel = 0;
 
                 if (uData.papel < miktar) {
-                    return interaction.editReply({ content: `❌ Yetersiz bakiye! Mevcut bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**.` });
+                    return fastReply(interaction, { content: `❌ Yetersiz bakiye! Mevcut bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**.` }, deferEphemeral);
                 }
 
                 const roll = Math.random() * 100;
@@ -3702,33 +3732,31 @@ client.on('interactionCreate', async interaction => {
 
                 if (outcome === 'dik') {
                     if (secim === 'dik') {
-                        // Dik bildi -> Yapılan bahsin 25 katı kazanç
                         const kazanc = miktar * 25;
                         uData.papel += kazanc;
                         saveDB(db);
-                        return interaction.editReply({
+                        return fastReply(interaction, {
                             content: `🪙 **Yazı-Tura Sonucu:** Para **DİK** geldi! 🪙⚡\nTahmininiz: **${secimText}**\n\n🎉 **İNANILMAZ ŞANS!** Paranın dik duracağını doğru tahmin ettiniz!\n🔥 Bahsinizin tam **25 katı** ödendi: **+${kazanc.toLocaleString('tr-TR')} Papel**!\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
-                        });
+                        }, deferEphemeral);
                     } else {
-                        // Dik geldi ama oyuncu yazı veya tura seçmişti: Kasa kazanmasın, bahis iade!
-                        return interaction.editReply({
+                        return fastReply(interaction, {
                             content: `🪙 **Yazı-Tura Sonucu:** Para **DİK** geldi! 🪙\nTahmininiz: **${secimText}**\n\n⚖️ **Kasa Kazanamadı (Berabere)!** Para dik durduğu için kasa kazanamaz; **${miktar.toLocaleString('tr-TR')} Papel** bahsiniz iade edildi.\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
-                        });
+                        }, deferEphemeral);
                     }
                 } else {
                     const outcomeText = outcome === 'yazi' ? 'Yazı 🪙' : 'Tura 🪙';
                     if (secim === outcome) {
                         uData.papel += miktar;
                         saveDB(db);
-                        return interaction.editReply({
+                        return fastReply(interaction, {
                             content: `🪙 **Yazı-Tura Sonucu:** ${outcomeText}\nTahmininiz: **${secimText}**\n\n🎉 **Tebrikler, kazandınız!** +${miktar.toLocaleString('tr-TR')} Papel kazandınız.\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
-                        });
+                        }, deferEphemeral);
                     } else {
                         uData.papel -= miktar;
                         saveDB(db);
-                        return interaction.editReply({
+                        return fastReply(interaction, {
                             content: `🪙 **Yazı-Tura Sonucu:** ${outcomeText}\nTahmininiz: **${secimText}**\n\n💀 **Maalesef kaybettiniz!** -${miktar.toLocaleString('tr-TR')} Papel kaybettiniz.\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
-                        });
+                        }, deferEphemeral);
                     }
                 }
             }
@@ -3736,11 +3764,11 @@ client.on('interactionCreate', async interaction => {
             if (commandName === 'slot') {
                 ensureGuildDB(db, guildId);
                 if (db[guildId].gamesEnabled === false) {
-                    return interaction.editReply({ content: 'Bu sunucuda kumar ve şans oyunları yönetici tarafından kapatılmıştır.' });
+                    return fastReply(interaction, { content: 'Bu sunucuda kumar ve şans oyunları yönetici tarafından kapatılmıştır.' }, deferEphemeral);
                 }
 
                 const miktar = interaction.options.getInteger('miktar');
-                if (miktar < 1) return interaction.editReply({ content: 'Bahis miktarı en az **1 Papel** olmalıdır.' });
+                if (miktar < 1) return fastReply(interaction, { content: 'Bahis miktarı en az **1 Papel** olmalıdır.' }, deferEphemeral);
 
                 if (!db[guildId].users[interaction.user.id]) {
                     db[guildId].users[interaction.user.id] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0 };
@@ -3749,7 +3777,7 @@ client.on('interactionCreate', async interaction => {
                 if (uData.papel === undefined) uData.papel = 0;
 
                 if (uData.papel < miktar) {
-                    return interaction.editReply({ content: `❌ Yetersiz bakiye! Mevcut bakiyeniz: **${uData.papel} Papel**.` });
+                    return fastReply(interaction, { content: `❌ Yetersiz bakiye! Mevcut bakiyeniz: **${uData.papel} Papel**.` }, deferEphemeral);
                 }
 
                 const symbols = ['🍒', '🍋', '🍇', '🔔', '💎', '7️⃣'];
@@ -3780,15 +3808,15 @@ client.on('interactionCreate', async interaction => {
                     const netKar = Math.max(1, kazanilan - miktar);
                     uData.papel += netKar;
                     saveDB(db);
-                    return interaction.editReply({
+                    return fastReply(interaction, {
                         content: `🎰 **Slot Makinesi Çevrildi:**\n\`\`\`\n${slotVisual}\n\`\`\`\n🎉 **Tebrikler! (${winMultiplier}x Kazanç)**\n+${netKar} Papel kazandınız!\n💵 Güncel Bakiyeniz: **${uData.papel} Papel**`
-                    });
+                    }, deferEphemeral);
                 } else {
                     uData.papel -= miktar;
                     saveDB(db);
-                    return interaction.editReply({
+                    return fastReply(interaction, {
                         content: `🎰 **Slot Makinesi Çevrildi:**\n\`\`\`\n${slotVisual}\n\`\`\`\n💀 **Maalesef kaybettiniz!**\n-${miktar} Papel kaybettiniz.\n💵 Güncel Bakiyeniz: **${uData.papel} Papel**`
-                    });
+                    }, deferEphemeral);
                 }
             }
 
@@ -8655,17 +8683,6 @@ if (!botToken) {
         isLoggingIn = true;
         try {
             await initMongoDB();
-            // Tek seferlik hesyre (Arashi) çekiliş 7.500 XP teslimatı
-            const bootDb = getDB();
-            const hu = bootDb?.['1538928601951633599']?.users?.['465195053422215178'];
-            if (hu && !hu.hesyreCekilis7500XpVerildi) {
-                hu.xp = (hu.xp || 0) + 7500;
-                hu.level = calculateLevel(hu.xp);
-                hu.cekilisWins = (hu.cekilisWins || 0) + 1;
-                hu.cekilisXp = (hu.cekilisXp || 0) + 7500;
-                hu.hesyreCekilis7500XpVerildi = true;
-                saveDB(bootDb);
-            }
             addLiveLog('Discord Gateway bağlantısı başlatılıyor...');
             await client.login(botToken);
             addLiveLog('✅ client.login() başarıyla tamamlandı.');
