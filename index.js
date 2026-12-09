@@ -438,7 +438,7 @@ function joinPersistentVoiceChannel(guild, channelId) {
             channelId: targetCh.id,
             guildId: guild.id,
             adapterCreator: guild.voiceAdapterCreator,
-            selfDeaf: true,
+            selfDeaf: false,
             selfMute: true
         });
         addLiveLog(`🔊 [7/24 SES]: ${guild.name} -> #${targetCh.name} kanalına bağlanıldı.`);
