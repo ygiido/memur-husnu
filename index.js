@@ -422,6 +422,31 @@ setInterval(() => {
     }
 }, 30 * 60 * 1000);
 
+function joinPersistentVoiceChannel(guild, channelId) {
+    if (!guild || !channelId) return;
+    if (radioPlayers.has(guild.id)) return; // Aktif radyo yayını varsa bölme
+    const targetCh = guild.channels.cache.get(channelId);
+    if (!targetCh || targetCh.type !== ChannelType.GuildVoice) return;
+
+    const existing = getVoiceConnection(guild.id);
+    if (existing && existing.joinConfig?.channelId === channelId && existing.state?.status !== VoiceConnectionStatus.Destroyed && existing.state?.status !== VoiceConnectionStatus.Disconnected) {
+        return;
+    }
+
+    try {
+        joinVoiceChannel({
+            channelId: targetCh.id,
+            guildId: guild.id,
+            adapterCreator: guild.voiceAdapterCreator,
+            selfDeaf: true,
+            selfMute: true
+        });
+        addLiveLog(`🔊 [7/24 SES]: ${guild.name} -> #${targetCh.name} kanalına bağlanıldı.`);
+    } catch (e) {
+        addLiveLog(`⚠️ [7/24 SES HATA]: ${e.message}`);
+    }
+}
+
 // ============================================================================
 // 7/24 KESİNTİSİZ CANLI TÜRKÇE RADYO SİSTEMİ (MÜZİK & HABER KATEGORİLERİ)
 // ============================================================================
@@ -979,6 +1004,14 @@ setInterval(async () => {
         // Süreli Rol Kontrolü & Bitiş DM Bildirimi (./src/systems/market.js)
         if (await processExpiredTempRoles(guild, db)) {
             dbUpdated = true;
+        }
+
+        // 7/24 Sabit Ses Kanalı Bağlantı Kontrolü (Düşerse otomatik geri girer)
+        if (db[guild.id].botSesKanal && !radioPlayers.has(guild.id)) {
+            const meVoiceCh = guild.members.me?.voice?.channelId;
+            if (meVoiceCh !== db[guild.id].botSesKanal) {
+                joinPersistentVoiceChannel(guild, db[guild.id].botSesKanal);
+            }
         }
 
         guild.voiceStates.cache.forEach(vs => {
@@ -2460,6 +2493,11 @@ client.once('ready', async () => {
         // #market sabit vitrin senkronizasyonu (açılışı bekletmeden arka planda çalışır)
         if (db[guild.id].marketShowcaseChannelId) {
             syncPublicMarketShowcase(guild, db).catch(() => { });
+        }
+
+        // 7/24 Sabit Ses Kanalı (Ayarlıysa açılışta otomatik bağlanır)
+        if (db[guild.id].botSesKanal) {
+            joinPersistentVoiceChannel(guild, db[guild.id].botSesKanal);
         }
 
         // Mevcut botları ve sunucu sahibini otomatik olarak beyaz listeye ekle
