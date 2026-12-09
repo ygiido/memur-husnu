@@ -444,6 +444,38 @@ function getSlashCommands() {
         {
             name: 'oneri',
             description: 'Sunucu için yeni bir öneri gönderir (Açılan pencereye yazabilirsiniz).'
+        },
+        {
+            name: 'lonca',
+            description: 'Albion Guild loncasına üye alır veya çıkarır (Sadece Lonca Liderleri).',
+            options: [
+                {
+                    name: 'al',
+                    type: 1,
+                    description: 'Etiketlenen kişi veya kişilere Albion Guild rolünü verir.',
+                    options: [
+                        {
+                            name: 'uyeler',
+                            type: 3,
+                            description: 'Lonca rolü verilecek kişi veya kişiler (Örn: @Ahmet @Mehmet)',
+                            required: true
+                        }
+                    ]
+                },
+                {
+                    name: 'cikart',
+                    type: 1,
+                    description: 'Etiketlenen kişi veya kişilerden Albion Guild rolünü alır.',
+                    options: [
+                        {
+                            name: 'uyeler',
+                            type: 3,
+                            description: 'Lonca rolü alınacak kişi veya kişiler (Örn: @Ahmet @Mehmet)',
+                            required: true
+                        }
+                    ]
+                }
+            ]
         }
     ];
 }

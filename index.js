@@ -2759,6 +2759,129 @@ client.on('interactionCreate', async interaction => {
 
                 return interaction.showModal(modal).catch(() => { });
             }
+
+            // /lonca al | /lonca cikart (Sadece Albion Guild Leader rolüne sahip liderler + Yöneticiler, yalnızca Albion Guild rolü)
+            if (commandName === 'lonca') {
+                const loncaLiderRolId = db[guildId].loncaLiderRol;
+                const loncaUyeRolId = db[guildId].loncaUyeRol;
+
+                if (!loncaLiderRolId || !loncaUyeRolId) {
+                    return interaction.reply({
+                        content: '❌ Bu sunucuda lonca lider/üye rolleri tanımlı değil.',
+                        ephemeral: true
+                    }).catch(() => { });
+                }
+
+                const isLoncaLideri = Boolean(isAdmin || hasRole(loncaLiderRolId));
+                if (!isLoncaLideri) {
+                    return interaction.reply({
+                        content: `🔒 Bu komutu yalnızca <@&${loncaLiderRolId}> rolüne sahip lonca liderleri kullanabilir.`,
+                        ephemeral: true
+                    }).catch(() => { });
+                }
+
+                const sub = interaction.options.getSubcommand();
+                const rawUyeler = interaction.options.getString('uyeler') || '';
+                const idMatches = new Set();
+                const regex = /<@!?(\d{17,20})>|(?<!\d)(\d{17,20})(?!\d)/g;
+                let m;
+                while ((m = regex.exec(rawUyeler)) !== null) {
+                    const uid = m[1] || m[2];
+                    if (uid) idMatches.add(uid);
+                }
+
+                const targetIds = Array.from(idMatches).slice(0, 25);
+                if (targetIds.length === 0) {
+                    return interaction.reply({
+                        content: `❌ Lütfen en az bir üyeyi etiketleyin!\nÖrnek: \`/lonca ${sub} uyeler: @Üye1 @Üye2\``,
+                        ephemeral: true
+                    }).catch(() => { });
+                }
+
+                const guildRole = interaction.guild.roles.cache.get(loncaUyeRolId) || await interaction.guild.roles.fetch(loncaUyeRolId).catch(() => null);
+                if (!guildRole) {
+                    return interaction.reply({
+                        content: '❌ Tanımlı lonca üye rolü sunucuda bulunamadı.',
+                        ephemeral: true
+                    }).catch(() => { });
+                }
+
+                await interaction.deferReply({ ephemeral: false }).catch(() => { });
+
+                const isAdd = (sub === 'al');
+                const succeeded = [];
+                const skipped = [];
+                const failed = [];
+
+                for (const uid of targetIds) {
+                    const targetMember = interaction.guild.members.cache.get(uid) || await interaction.guild.members.fetch(uid).catch(() => null);
+                    if (!targetMember) {
+                        failed.push(`<@${uid}> *(Sunucuda bulunamadı)*`);
+                        continue;
+                    }
+                    if (targetMember.user.bot) {
+                        skipped.push(`<@${uid}> *(Bot)*`);
+                        continue;
+                    }
+                    const alreadyHas = targetMember.roles.cache.has(loncaUyeRolId);
+                    if (isAdd) {
+                        if (alreadyHas) {
+                            skipped.push(`<@${uid}> *(Zaten rolde)*`);
+                            continue;
+                        }
+                        try {
+                            await targetMember.roles.add(loncaUyeRolId, `Lonca alımı: ${interaction.user.tag}`);
+                            succeeded.push(`<@${uid}>`);
+                        } catch (err) {
+                            failed.push(`<@${uid}> *(Yetki hatası)*`);
+                        }
+                    } else {
+                        if (!alreadyHas) {
+                            skipped.push(`<@${uid}> *(Rolü yok)*`);
+                            continue;
+                        }
+                        try {
+                            await targetMember.roles.remove(loncaUyeRolId, `Loncadan çıkarma: ${interaction.user.tag}`);
+                            succeeded.push(`<@${uid}>`);
+                        } catch (err) {
+                            failed.push(`<@${uid}> *(Yetki hatası)*`);
+                        }
+                    }
+                }
+
+                const lines = [
+                    `👑 **İşlemi Yapan Lider:** <@${interaction.user.id}>`,
+                    `⚔️ **Lonca Rolü:** <@&${loncaUyeRolId}>`,
+                    ''
+                ];
+                if (succeeded.length > 0) {
+                    lines.push(`${isAdd ? '✅ **Loncaya Alınanlar:**' : '🗑️ **Loncadan Çıkarılanlar:**'} ${succeeded.join(', ')}`);
+                }
+                if (skipped.length > 0) {
+                    lines.push(`ℹ️ **Atlananlar:** ${skipped.join(', ')}`);
+                }
+                if (failed.length > 0) {
+                    lines.push(`❌ **Başarısız:** ${failed.join(', ')}`);
+                }
+
+                const embed = new EmbedBuilder()
+                    .setTitle(isAdd ? '⚔️ Albion Guild — Loncaya Üye Alımı' : '🚪 Albion Guild — Loncadan Üye Çıkarma')
+                    .setDescription(lines.join('\n'))
+                    .setColor(isAdd ? 0x2ecc71 : 0xed4245)
+                    .setFooter({ text: `${interaction.guild.name} • Lonca Yönetim Sistemi`, iconURL: interaction.guild.iconURL({ dynamic: true }) || undefined })
+                    .setTimestamp();
+
+                if (succeeded.length > 0) {
+                    sendLog(interaction.guild, 'logRol', {
+                        title: isAdd ? 'Albion Guild — Loncaya Alım (/lonca al)' : 'Albion Guild — Loncadan Çıkarma (/lonca cikart)',
+                        desc: `**Lider:** <@${interaction.user.id}>\n**Rol:** <@&${loncaUyeRolId}>\n**Üyeler:** ${succeeded.join(', ')}`,
+                        color: isAdd ? 0x2ecc71 : 0xed4245
+                    });
+                }
+
+                return interaction.editReply({ embeds: [embed] }).catch(() => { });
+            }
+
             const botKomutKanalId = db[guildId].botKomutKanal;
             const isPublicCommand = PUBLIC_COMMANDS.has(commandName);
 
