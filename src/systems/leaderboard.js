@@ -4,7 +4,7 @@ const {
     ButtonBuilder,
     ButtonStyle
 } = require('discord.js');
-const { XP_LEVELS, calculateLevel, formatVoiceDuration } = require('../config');
+const { XP_LEVELS, calculateLevel, getLevelTitle, formatVoiceDuration } = require('../config');
 
 function buildLeaderboardView(guild, guildDb, type = 'xp', targetUserId = null) {
     const isXP = (type === 'xp');
@@ -37,7 +37,7 @@ function buildLeaderboardView(guild, guildDb, type = 'xp', targetUserId = null) 
                 else if (rankNum === 3) medal = '🥉 **#3**';
 
                 const lvl = calculateLevel(u.xp || 0);
-                const title = XP_LEVELS.find(l => l.level === lvl)?.title || 'Gezgin';
+                const title = getLevelTitle(lvl, guild, guildDb);
                 desc += `${medal} <@${uid}> — **${(u.xp || 0).toLocaleString('tr-TR')} XP**\n> 🔰 \`Seviye ${lvl}\` • *${title}*\n\n`;
             });
         }

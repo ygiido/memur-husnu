@@ -15,14 +15,37 @@ const PUBLIC_COMMANDS = new Set([
 ]);
 
 const XP_LEVELS = [
-    { level: 1, xp: 50000, title: 'Çaylak (Seviye 1)' },
-    { level: 2, xp: 150000, title: 'Gezgin (Seviye 2)' },
-    { level: 3, xp: 400000, title: 'Kıdemli (Seviye 3)' },
-    { level: 4, xp: 900000, title: 'Usta (Seviye 4)' },
-    { level: 5, xp: 1600000, title: 'Şampiyon (Seviye 5)' },
-    { level: 6, xp: 2300000, title: 'Efsane (Seviye 6)' },
-    { level: 7, xp: 3000000, title: 'Hükümdar (Seviye 7 - Maksimum)' }
+    { level: 1, xp: 50000, title: 'Wanderer' },
+    { level: 2, xp: 150000, title: 'Scout' },
+    { level: 3, xp: 400000, title: 'Knight' },
+    { level: 4, xp: 900000, title: 'Reaper' },
+    { level: 5, xp: 1600000, title: 'Overlord' },
+    { level: 6, xp: 2300000, title: 'Mythic' },
+    { level: 7, xp: 3000000, title: 'ETERNAL' }
 ];
+
+function cleanRoleTitle(name) {
+    if (!name || typeof name !== 'string') return '';
+    return name
+        .replace(/[^A-Za-zÇĞİÖŞÜçğıöşü0-9\s'-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function getLevelTitle(level, guild = null, guildDb = null) {
+    const lvl = Number(level) || 0;
+    if (lvl <= 0) return 'Yeni Üye';
+    const roleId = guildDb?.levelRoles?.[String(lvl)];
+    if (roleId && guild?.roles?.cache) {
+        const roleObj = guild.roles.cache.get(roleId);
+        if (roleObj && roleObj.name) {
+            const cleaned = cleanRoleTitle(roleObj.name);
+            if (cleaned) return cleaned;
+        }
+    }
+    const found = XP_LEVELS.find(l => l.level === lvl);
+    return found ? found.title : `Seviye ${lvl}`;
+}
 
 function calculateLevel(xp) {
     let currentLevel = 0;
@@ -131,6 +154,8 @@ module.exports = {
     ALLOWED_GUILDS,
     PUBLIC_COMMANDS,
     XP_LEVELS,
+    cleanRoleTitle,
+    getLevelTitle,
     calculateLevel,
     getNextLevelInfo,
     makeProgressBar,

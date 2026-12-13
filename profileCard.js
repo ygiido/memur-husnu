@@ -234,7 +234,7 @@ async function renderProfileCardPNG(data) {
         bannerUrl = null,
         accentHex = '#38bdf8',
         level = 0,
-        title = 'Gezgin',
+        title = 'Yeni Üye',
         rankPos = 1,
         totalRanked = 1,
         xp = 0,

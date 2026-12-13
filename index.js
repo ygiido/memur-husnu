@@ -40,7 +40,7 @@ require('dotenv').config();
 // Modüler Sistem İçe Aktarımları (src/)
 const {
     BOT_VERSION, SUPER_OWNER_ID, ALLOWED_GUILDS, PUBLIC_COMMANDS,
-    XP_LEVELS, calculateLevel, getNextLevelInfo, makeProgressBar,
+    XP_LEVELS, getLevelTitle, calculateLevel, getNextLevelInfo, makeProgressBar,
     formatDurationLabel, formatDurationRemaining, formatVoiceDuration,
     parseMarketBonusInput, formatMarketBonusLabel, getMemberMarketMultipliers
 } = require('./src/config');
@@ -2043,8 +2043,7 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
     const level = calculateLevel(xp);
     const nextLvl = getNextLevelInfo(xp);
     const prevXp = level > 0 ? XP_LEVELS.find(l => l.level === level)?.xp || 0 : 0;
-    const rawTitle = XP_LEVELS.find(l => l.level === level)?.title || 'Gezgin';
-    const shortTitle = rawTitle.replace(/\s*\(.*?\)\s*/g, '').trim();
+    const shortTitle = getLevelTitle(level, guild, guildDb);
 
     // Sunucu sıralaması
     const allUsers = Object.entries(guildDb.users || {})
@@ -6415,7 +6414,7 @@ client.on('interactionCreate', async interaction => {
                         `**⚡ Deneyim (XP) ve Seviyeler:**\n` +
                         `• Sohbet kanallarında mesaj yazarak mesaj başına **5-12 XP** kazanırsınız (45 saniye bekleme süresi).\n` +
                         `• Ses kanallarında her 1.5 dakika için **10-20 XP** kazanırsınız (XP sonrası 30 sn soğuma süresi). Kamera veya yayın açtığınızda **1.5x bonus** verilir!\n` +
-                        `• Toplam 7 kademeli seviye bulunur (Çaylak'tan Hükümdar'a kadar). Seviye atladığınızda yöneticinin belirlediği ödül rolleri otomatik verilir.\n\n` +
+                        `• Toplam 7 kademeli seviye bulunur (${getLevelTitle(1, interaction.guild, db[guildId])} ➔ ${getLevelTitle(7, interaction.guild, db[guildId])}). Seviye atladığınızda yöneticinin belirlediği ödül rolleri otomatik verilir.\n\n` +
                         `**💵 Papel (Para) ve Market:**\n` +
                         `• Her **100 mesajda 1 Papel** kazanırsınız *(%2 şansla 2 Papel şanslı damla)*.\n` +
                         `• Ses odasında her **10 dakikada 1 Papel** kazanırsınız.\n` +
@@ -7642,14 +7641,14 @@ client.on('messageCreate', async message => {
                 const newLvl = calculateLevel(uDataMsg.xp);
                 if (newLvl > uDataMsg.level) {
                     uDataMsg.level = newLvl;
-                    const lvlObj = XP_LEVELS.find(l => l.level === newLvl);
+                    const newLvlTitle = getLevelTitle(newLvl, message.guild, db[guildId]);
                     const roleId = db[guildId]?.levelRoles?.[String(newLvl)];
                     let roleNote = '';
                     if (roleId) {
                         message.member.roles.add(roleId).catch(() => { });
                         roleNote = ` ve <@&${roleId}> rolünü kazandın`;
                     }
-                    message.channel.send(`🎉 Tebrikler <@${message.author.id}>! **${lvlObj ? lvlObj.title : `Seviye ${newLvl}`}** mertebesine yükseldin${roleNote}! 🎖️`).then(m => setTimeout(() => m.delete().catch(() => { }), 8000)).catch(() => { });
+                    message.channel.send(`🎉 Tebrikler <@${message.author.id}>! **${newLvlTitle}** (Seviye ${newLvl}) mertebesine yükseldin${roleNote}! 🎖️`).then(m => setTimeout(() => m.delete().catch(() => { }), 8000)).catch(() => { });
                 }
             }
 
