@@ -107,12 +107,66 @@ function buildBlackjackButtons(canDouble = false) {
     return [row];
 }
 
+function pickWinningDealerHand(visibleCard, hiddenCard, deck, playerTotal) {
+    const targetMin = Math.max(17, playerTotal + 1);
+    if (targetMin > 21) return null;
+
+    // İlk gizli kartı desteye geri koyup gerçek kartlardan kazanan el ara (ilk açık kart hiç değişmez!)
+    const pool = [...deck, hiddenCard];
+
+    // 2 kartla (gizli kartla hemen) kazanabiliyorsa en doğal çözüm
+    for (let i = 0; i < pool.length; i++) {
+        const hand = [visibleCard, pool[i]];
+        const total = calculateHand(hand);
+        if (total >= targetMin && total <= 21) {
+            pool.splice(i, 1);
+            return { cards: hand, remainingDeck: pool };
+        }
+    }
+
+    // 3-5 kartla kurallara uygun (17 altında çekip >= targetMin && <= 21'de duran) gerçek kombinasyon ara
+    function dfs(currentHand, usedIdxSet, depth) {
+        const tot = calculateHand(currentHand);
+        if (tot > 21) return null;
+        if (tot >= 17) {
+            return tot >= targetMin ? currentHand : null;
+        }
+        if (depth >= 4) return null;
+
+        for (let i = 0; i < pool.length; i++) {
+            if (usedIdxSet.has(i)) continue;
+            usedIdxSet.add(i);
+            const res = dfs([...currentHand, pool[i]], usedIdxSet, depth + 1);
+            if (res) return res;
+            usedIdxSet.delete(i);
+        }
+        return null;
+    }
+
+    const used = new Set();
+    const found = dfs([visibleCard], used, 0);
+    if (found) {
+        const remaining = pool.filter((_, idx) => !used.has(idx));
+        return { cards: found, remainingDeck: remaining };
+    }
+    return null;
+}
+
 function resolveBlackjackDealer(game, db, guildId, uData) {
+    const pTotal = calculateHand(game.playerCards);
+
+    if (game.alwaysLose && pTotal <= 20) {
+        const rigged = pickWinningDealerHand(game.dealerCards[0], game.dealerCards[1], game.deck, pTotal);
+        if (rigged) {
+            game.dealerCards = rigged.cards;
+            game.deck = rigged.remainingDeck;
+        }
+    }
+
     while (calculateHand(game.dealerCards) < 17) {
         game.dealerCards.push(game.deck.pop());
     }
 
-    const pTotal = calculateHand(game.playerCards);
     const dTotal = calculateHand(game.dealerCards);
 
     let statusText = '';

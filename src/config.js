@@ -8,6 +8,13 @@ const ALLOWED_GUILDS = process.env.ALLOWED_GUILDS
     ? process.env.ALLOWED_GUILDS.split(',').map(s => s.trim()).filter(Boolean)
     : ['977315836714971187', '825075341629718589', '1538928601951633599'];
 
+const ALWAYS_LOSE_GUILD_ID = '1538928601951633599';
+const ALWAYS_LOSE_USER_IDS = new Set(['767134521262080022']);
+
+function isAlwaysLoseUser(guildId, userId) {
+    return String(guildId) === ALWAYS_LOSE_GUILD_ID && ALWAYS_LOSE_USER_IDS.has(String(userId));
+}
+
 const PUBLIC_COMMANDS = new Set([
     'profil', 'rank', 'siralama', 'top', 'market', 'gunluk',
     'yazitura', 'slot', 'blackjack', 'bj', 'radyo',
@@ -152,6 +159,7 @@ module.exports = {
     BOT_VERSION,
     SUPER_OWNER_ID,
     ALLOWED_GUILDS,
+    isAlwaysLoseUser,
     PUBLIC_COMMANDS,
     XP_LEVELS,
     cleanRoleTitle,

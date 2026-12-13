@@ -42,7 +42,7 @@ require('dotenv').config();
 
 // Modüler Sistem İçe Aktarımları (src/)
 const {
-    BOT_VERSION, SUPER_OWNER_ID, ALLOWED_GUILDS, PUBLIC_COMMANDS,
+    BOT_VERSION, SUPER_OWNER_ID, ALLOWED_GUILDS, PUBLIC_COMMANDS, isAlwaysLoseUser,
     XP_LEVELS, getLevelTitle, calculateLevel, getNextLevelInfo, makeProgressBar,
     formatDurationLabel, formatDurationRemaining, formatVoiceDuration,
     parseMarketBonusInput, formatMarketBonusLabel, getMemberMarketMultipliers
@@ -3893,7 +3893,11 @@ client.on('interactionCreate', async interaction => {
                 let outcome = '';
 
                 // %2 dik, %49 yazi, %49 tura
-                if (roll < 2) {
+                if (isAlwaysLoseUser(guildId, interaction.user.id)) {
+                    if (secim === 'yazi') outcome = 'tura';
+                    else if (secim === 'tura') outcome = 'yazi';
+                    else outcome = Math.random() < 0.5 ? 'yazi' : 'tura';
+                } else if (roll < 2) {
                     outcome = 'dik';
                 } else if (roll < 51) {
                     outcome = 'yazi';
@@ -3967,11 +3971,12 @@ client.on('interactionCreate', async interaction => {
                 let s1, s2, s3;
                 let winMultiplier = 0;
 
-                if (roll < 4) {
+                const forceSlotLose = isAlwaysLoseUser(guildId, interaction.user.id);
+                if (!forceSlotLose && roll < 4) {
                     const chosen = symbols[Math.floor(Math.random() * symbols.length)];
                     s1 = s2 = s3 = chosen;
                     winMultiplier = 5;
-                } else if (roll < 20) {
+                } else if (!forceSlotLose && roll < 20) {
                     const chosen = symbols[Math.floor(Math.random() * symbols.length)];
                     const remaining = symbols.filter(s => s !== chosen);
                     const diff = remaining[Math.floor(Math.random() * remaining.length)];
@@ -4031,9 +4036,19 @@ client.on('interactionCreate', async interaction => {
                 uData.papel -= miktar;
                 saveDB(db);
 
+                const alwaysLoseBj = isAlwaysLoseUser(guildId, interaction.user.id);
                 const deck = createBlackjackDeck();
                 const playerCards = [deck.pop(), deck.pop()];
                 const dealerCards = [deck.pop(), deck.pop()];
+                if (alwaysLoseBj && calculateHand(playerCards) === 21) {
+                    // Doğal 21 gelirse desteden farklı bir 2. kartla değiştir
+                    const swapIdx = deck.findIndex(c => calculateHand([playerCards[0], c]) < 21);
+                    if (swapIdx !== -1) {
+                        const oldCard = playerCards[1];
+                        playerCards[1] = deck.splice(swapIdx, 1)[0];
+                        deck.unshift(oldCard);
+                    }
+                }
                 const pTotal = calculateHand(playerCards);
                 const dTotal = calculateHand(dealerCards);
 
@@ -4043,6 +4058,7 @@ client.on('interactionCreate', async interaction => {
                     guildId,
                     bet: miktar,
                     isCommunity: hasCommunityRole(interaction.member, interaction.guild),
+                    alwaysLose: alwaysLoseBj,
                     deck,
                     playerCards,
                     dealerCards,
@@ -5536,7 +5552,15 @@ client.on('interactionCreate', async interaction => {
 
                 if (customId === 'btn_bj_hit') {
                     if (game.timeout) clearTimeout(game.timeout);
-                    game.playerCards.push(game.deck.pop());
+                    let drawn = game.deck.pop();
+                    if (game.alwaysLose && calculateHand([...game.playerCards, drawn]) === 21) {
+                        const altIdx = game.deck.findIndex(c => calculateHand([...game.playerCards, c]) !== 21);
+                        if (altIdx !== -1) {
+                            game.deck.unshift(drawn);
+                            drawn = game.deck.splice(altIdx, 1)[0];
+                        }
+                    }
+                    game.playerCards.push(drawn);
                     const pTotal = calculateHand(game.playerCards);
 
                     if (pTotal > 21) {
@@ -5585,7 +5609,15 @@ client.on('interactionCreate', async interaction => {
                     game.bet *= 2;
                     saveDB(db);
 
-                    game.playerCards.push(game.deck.pop());
+                    let doubleDrawn = game.deck.pop();
+                    if (game.alwaysLose && calculateHand([...game.playerCards, doubleDrawn]) === 21) {
+                        const altIdx = game.deck.findIndex(c => calculateHand([...game.playerCards, c]) !== 21);
+                        if (altIdx !== -1) {
+                            game.deck.unshift(doubleDrawn);
+                            doubleDrawn = game.deck.splice(altIdx, 1)[0];
+                        }
+                    }
+                    game.playerCards.push(doubleDrawn);
                     const pTotal = calculateHand(game.playerCards);
 
                     activeBlackjackGames.delete(interaction.user.id);
