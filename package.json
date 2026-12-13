@@ -1,7 +1,7 @@
 {
   "name": "memur-husnu",
   "version": "2.3.4",
-  "description": "Memur Hüsnü v2.3.4 - Oracle Cloud Yerel MongoDB, Turbo Hız & Sade Rol Marketi",
+  "description": "Memur Hüsnü v2.3.4.1 - Sade Market, 6 Profil Kartı Teması, Gerçek Rütbeler & Community Avantajları",
   "main": "index.js",
   "scripts": {
     "start": "node --dns-result-order=ipv4first index.js"
