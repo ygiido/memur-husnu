@@ -93,6 +93,7 @@ const PROFILE_THEMES = [
         shortName: 'CRIMSON',
         emoji: '🔥',
         price: 450,
+        communityOnly: true,
         embedColor: 0xF43F5E,
         tagline: 'Koyu karbon & yakut alev',
         bgStops: ['#140407', '#26080f', '#120306'],
@@ -119,6 +120,7 @@ const PROFILE_THEMES = [
         shortName: 'CYBERPUNK',
         emoji: '⚡',
         price: 600,
+        communityOnly: true,
         embedColor: 0xEC4899,
         tagline: 'Synthwave mor & neon pembe',
         bgStops: ['#0d041a', '#1d0938', '#08071b'],
@@ -145,6 +147,7 @@ const PROFILE_THEMES = [
         shortName: 'GOLD LUX',
         emoji: '👑',
         price: 1000,
+        communityOnly: true,
         embedColor: 0xF59E0B,
         tagline: 'Siyah mermer & şampanya altın',
         bgStops: ['#0d0a04', '#1d1607', '#0a0803'],
@@ -168,6 +171,22 @@ const PROFILE_THEMES = [
 ];
 
 const THEME_MAP = new Map(PROFILE_THEMES.map(t => [t.id, t]));
+const COMMUNITY_ROLE_ID = '1566248945309454376';
+
+function getCommunityRole(guild) {
+    if (!guild?.roles?.cache) return null;
+    return guild.roles.cache.get(COMMUNITY_ROLE_ID)
+        || guild.roles.cache.find(r => (r.name || '').toLowerCase().includes('community'))
+        || null;
+}
+
+function hasCommunityRole(member, guild) {
+    if (!member?.roles?.cache) return false;
+    if (member.roles.cache.has(COMMUNITY_ROLE_ID)) return true;
+    const found = getCommunityRole(guild);
+    if (found && member.roles.cache.has(found.id)) return true;
+    return member.roles.cache.some(r => (r.name || '').toLowerCase().includes('community'));
+}
 
 function getThemeById(themeId) {
     return THEME_MAP.get(themeId) || PROFILE_THEMES[0];
@@ -189,20 +208,26 @@ function getUserActiveThemeId(uData) {
     return owned.has(active) ? active : 'classic';
 }
 
-function buildThemeShopView(guild, guildDb, user, renderCatalogFn) {
+function buildThemeShopView(guild, guildDb, user, renderCatalogFn, member = null) {
     const uData = (guildDb.users && guildDb.users[user.id]) || {};
     const currentPapel = uData.papel || 0;
     const ownedSet = getUserOwnedThemes(uData);
     const activeId = getUserActiveThemeId(uData);
     const activeTheme = getThemeById(activeId);
+    const isCommunity = hasCommunityRole(member, guild);
+    const communityRole = getCommunityRole(guild);
+    const communityMention = communityRole ? `<@&${communityRole.id}>` : '**Community**';
 
     const listLines = PROFILE_THEMES.map(t => {
         const isActive = t.id === activeId;
         const isOwned = ownedSet.has(t.id);
+        const locked = Boolean(t.communityOnly && !isCommunity);
+        const lockPrefix = t.communityOnly ? (locked ? '🔒 ' : '✨ ') : '';
         let statusTag = `**${t.price.toLocaleString('tr-TR')} papel** 🪙`;
         if (isActive) statusTag = '`Aktif` ✅';
         else if (isOwned) statusTag = '`Sahipsin`';
-        return `${t.emoji} **${t.name}** · ${statusTag}`;
+        else if (t.communityOnly) statusTag = `**${t.price.toLocaleString('tr-TR')} papel** 🪙 *(${locked ? 'Community Özel' : 'Community Açık'})*`;
+        return `${lockPrefix}${t.emoji} **${t.name}** · ${statusTag}`;
     });
 
     const embed = new EmbedBuilder()
@@ -211,18 +236,20 @@ function buildThemeShopView(guild, guildDb, user, renderCatalogFn) {
         .setDescription(
             `${listLines.join('\n')}\n\n` +
             `Bakiyen: **${currentPapel.toLocaleString('tr-TR')} papel** · Aktif tema: **${activeTheme.name}**\n` +
-            `Sahip olduğun temalara ücretsiz geçebilir, yeni temaları kalıcı olarak alabilirsin.`
+            `${isCommunity ? `✅ ${communityMention} rolün aktif — tüm özel temalara erişebilirsin.` : `🔒 Kızıl Alev, Siberpunk Neon ve Altın Hükümdar temaları ${communityMention} rolüne özeldir.`}`
         )
         .setImage('attachment://profil-tema-katalogu.png');
 
     const options = PROFILE_THEMES.map(t => {
         const isActive = t.id === activeId;
         const isOwned = ownedSet.has(t.id);
+        const locked = Boolean(t.communityOnly && !isCommunity);
         let description = `${t.price.toLocaleString('tr-TR')} papel · Kalıcı satın al`;
         if (isActive) description = 'Şu an aktif teman';
+        else if (locked) description = `Community rolüne özel · ${t.price.toLocaleString('tr-TR')} papel`;
         else if (isOwned) description = 'Sahipsin · Ücretsiz kuşan';
         return {
-            label: t.name,
+            label: `${locked ? '🔒 ' : ''}${t.name}`.slice(0, 100),
             description: description.slice(0, 100),
             value: t.id,
             emoji: t.emoji,
@@ -258,10 +285,18 @@ function buildThemeShopView(guild, guildDb, user, renderCatalogFn) {
     };
 }
 
-function buildThemePurchaseConfirm(guild, guildDb, user, themeId) {
+function buildThemePurchaseConfirm(guild, guildDb, user, themeId, member = null) {
     const theme = THEME_MAP.get(themeId);
     if (!theme) {
         return { error: '❌ Böyle bir profil teması bulunamadı.' };
+    }
+
+    if (theme.communityOnly && !hasCommunityRole(member, guild)) {
+        const communityRole = getCommunityRole(guild);
+        const communityMention = communityRole ? `<@&${communityRole.id}>` : '**Community**';
+        return {
+            error: `🔒 **${theme.emoji} ${theme.name}** teması sadece ${communityMention} rolüne sahip üyelere özeldir!\nMarketten **Community** rolünü alarak Kızıl Alev, Siberpunk Neon ve Altın Hükümdar temalarının kilidini açabilirsin.`
+        };
     }
 
     const uData = (guildDb.users && guildDb.users[user.id]) || {};
@@ -310,6 +345,16 @@ async function executeThemePurchase(interaction, db, guildId, themeId) {
     const theme = THEME_MAP.get(themeId);
     if (!theme) {
         return interaction.update({ content: '❌ Tema bulunamadı.', embeds: [], components: [] }).catch(() => { });
+    }
+
+    if (theme.communityOnly && !hasCommunityRole(interaction.member, interaction.guild)) {
+        const communityRole = getCommunityRole(interaction.guild);
+        const communityMention = communityRole ? `<@&${communityRole.id}>` : '**Community**';
+        return interaction.update({
+            content: `🔒 **${theme.emoji} ${theme.name}** teması sadece ${communityMention} rolüne özeldir. Önce marketten Community rolünü almalısın.`,
+            embeds: [],
+            components: []
+        }).catch(() => { });
     }
 
     if (!db[guildId].users[interaction.user.id]) {

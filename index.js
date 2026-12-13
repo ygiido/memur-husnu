@@ -4970,7 +4970,7 @@ client.on('interactionCreate', async interaction => {
             if (interaction.customId === 'user_select_profile_theme') {
                 ensureGuildDB(db, guildId);
                 const targetThemeId = interaction.values[0];
-                const result = buildThemePurchaseConfirm(interaction.guild, db[guildId], interaction.user, targetThemeId);
+                const result = buildThemePurchaseConfirm(interaction.guild, db[guildId], interaction.user, targetThemeId, interaction.member);
                 if (result.error) {
                     return interaction.reply({ content: result.error, ephemeral: true });
                 }
@@ -4980,7 +4980,7 @@ client.on('interactionCreate', async interaction => {
                     }
                     db[guildId].users[interaction.user.id].profileTheme = result.theme.id;
                     saveDB(db);
-                    const updatedView = buildThemeShopView(interaction.guild, db[guildId], interaction.user, renderThemeCatalogPNG);
+                    const updatedView = buildThemeShopView(interaction.guild, db[guildId], interaction.user, renderThemeCatalogPNG, interaction.member);
                     updatedView.content = `✅ **${result.theme.emoji} ${result.theme.name}** profil kartına aktif edildi!`;
                     return interaction.update(updatedView).catch(() => { });
                 }
@@ -6120,7 +6120,7 @@ client.on('interactionCreate', async interaction => {
             // --- PROFİL VE MARKET BUTONLARI ---
             if (customId === 'btn_open_theme_shop') {
                 ensureGuildDB(db, guildId);
-                return interaction.reply(buildThemeShopView(interaction.guild, db[guildId], interaction.user, renderThemeCatalogPNG)).catch(() => { });
+                return interaction.reply(buildThemeShopView(interaction.guild, db[guildId], interaction.user, renderThemeCatalogPNG, interaction.member)).catch(() => { });
             }
 
             if (customId.startsWith('btn_confirm_buy_theme_')) {

@@ -956,10 +956,10 @@ function renderThemeCatalogPNG(themes = PROFILE_THEMES) {
         ctx.fillStyle = bGrad;
         ctx.fill();
 
-        // Alt satır: Kısa kod + Fiyat Hapı
-        ctx.font = '700 10.5px Poppins';
-        ctx.fillStyle = `${t.primaryAccent}cc`;
-        ctx.fillText(t.shortName, x + 22, y + 170);
+        // Alt satır: Kısa kod (+ Community etiketi) + Fiyat Hapı
+        ctx.font = '700 10px Poppins';
+        ctx.fillStyle = `${t.primaryAccent}dd`;
+        ctx.fillText(t.communityOnly ? `${t.shortName} • COMMUNITY` : t.shortName, x + 22, y + 170);
 
         const priceLabel = t.price === 0 ? 'ÜCRETSİZ' : `${t.price.toLocaleString('tr-TR')} PAPEL`;
         ctx.font = '700 11px Poppins';
