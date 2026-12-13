@@ -1,0 +1,372 @@
+const {
+    EmbedBuilder,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    StringSelectMenuBuilder,
+    AttachmentBuilder
+} = require('discord.js');
+const { ensureGuildDB, saveDB } = require('../db');
+
+const PROFILE_THEMES = [
+    {
+        id: 'classic',
+        name: 'Klasik Martians',
+        shortName: 'KLASİK',
+        emoji: '🌌',
+        price: 0,
+        embedColor: 0x38BDF8,
+        tagline: 'Obsidyen uzay & neon mavi',
+        bgStops: ['#090d16', '#11182a', '#0a0f1c'],
+        pattern: 'dots',
+        patternColor: 'rgba(255, 255, 255, 0.035)',
+        orb1: null, // uses role accentHex
+        orb2: 'rgba(139, 92, 246, 0.24)',
+        glassFill: 'rgba(15, 23, 42, 0.58)',
+        glassStroke: 'rgba(255, 255, 255, 0.10)',
+        cardFill: 'rgba(255, 255, 255, 0.045)',
+        cardStroke: 'rgba(255, 255, 255, 0.09)',
+        ringStops: [null, '#a855f7'],
+        lvStops: [null, '#8b5cf6'],
+        barStops: ['#06b6d4', '#6366f1', '#a855f7'],
+        barGlow: '#38bdf8',
+        xpRightColor: '#38bdf8',
+        primaryAccent: '#38bdf8',
+        secondaryAccent: '#a855f7',
+        statAccents: ['#facc15', null, '#a855f7', '#06b6d4']
+    },
+    {
+        id: 'arctic',
+        name: 'Buzul (Arctic)',
+        shortName: 'ARCTIC',
+        emoji: '❄️',
+        price: 250,
+        embedColor: 0x38BDF8,
+        tagline: 'Buz mavisi kristal parlaklık',
+        bgStops: ['#030d19', '#09223a', '#041224'],
+        pattern: 'crystal',
+        patternColor: 'rgba(125, 211, 252, 0.075)',
+        orb1: 'rgba(56, 189, 248, 0.32)',
+        orb2: 'rgba(103, 232, 249, 0.22)',
+        glassFill: 'rgba(7, 25, 44, 0.62)',
+        glassStroke: 'rgba(125, 211, 252, 0.24)',
+        cardFill: 'rgba(125, 211, 252, 0.055)',
+        cardStroke: 'rgba(125, 211, 252, 0.16)',
+        ringStops: ['#e0f2fe', '#0284c7'],
+        lvStops: ['#38bdf8', '#0284c7'],
+        barStops: ['#bae6fd', '#38bdf8', '#0284c7'],
+        barGlow: '#38bdf8',
+        xpRightColor: '#7dd3fc',
+        primaryAccent: '#7dd3fc',
+        secondaryAccent: '#38bdf8',
+        statAccents: ['#bae6fd', '#38bdf8', '#67e8f9', '#0ea5e9']
+    },
+    {
+        id: 'emerald',
+        name: 'Zümrüt Matrix',
+        shortName: 'MATRIX',
+        emoji: '🌿',
+        price: 350,
+        embedColor: 0x10B981,
+        tagline: 'Dijital ızgara & neon zümrüt',
+        bgStops: ['#020c08', '#062016', '#03110b'],
+        pattern: 'grid',
+        patternColor: 'rgba(52, 211, 153, 0.075)',
+        orb1: 'rgba(16, 185, 129, 0.30)',
+        orb2: 'rgba(52, 211, 153, 0.20)',
+        glassFill: 'rgba(5, 24, 18, 0.64)',
+        glassStroke: 'rgba(52, 211, 153, 0.24)',
+        cardFill: 'rgba(52, 211, 153, 0.05)',
+        cardStroke: 'rgba(52, 211, 153, 0.16)',
+        ringStops: ['#6ee7b7', '#059669'],
+        lvStops: ['#34d399', '#059669'],
+        barStops: ['#a7f3d0', '#10b981', '#047857'],
+        barGlow: '#10b981',
+        xpRightColor: '#34d399',
+        primaryAccent: '#34d399',
+        secondaryAccent: '#10b981',
+        statAccents: ['#6ee7b7', '#10b981', '#2dd4bf', '#34d399']
+    },
+    {
+        id: 'crimson',
+        name: 'Kızıl Alev',
+        shortName: 'CRIMSON',
+        emoji: '🔥',
+        price: 450,
+        embedColor: 0xF43F5E,
+        tagline: 'Koyu karbon & yakut alev',
+        bgStops: ['#140407', '#26080f', '#120306'],
+        pattern: 'stripes',
+        patternColor: 'rgba(251, 113, 133, 0.06)',
+        orb1: 'rgba(244, 63, 94, 0.34)',
+        orb2: 'rgba(251, 146, 60, 0.22)',
+        glassFill: 'rgba(28, 9, 13, 0.64)',
+        glassStroke: 'rgba(251, 113, 133, 0.26)',
+        cardFill: 'rgba(244, 63, 94, 0.06)',
+        cardStroke: 'rgba(251, 113, 133, 0.17)',
+        ringStops: ['#fb923c', '#e11d48'],
+        lvStops: ['#f43f5e', '#be123c'],
+        barStops: ['#fdba74', '#f43f5e', '#be123c'],
+        barGlow: '#f43f5e',
+        xpRightColor: '#fda4af',
+        primaryAccent: '#fb7185',
+        secondaryAccent: '#fb923c',
+        statAccents: ['#fb923c', '#f43f5e', '#fb7185', '#f97316']
+    },
+    {
+        id: 'cyberpunk',
+        name: 'Siberpunk Neon',
+        shortName: 'CYBERPUNK',
+        emoji: '⚡',
+        price: 600,
+        embedColor: 0xEC4899,
+        tagline: 'Synthwave mor & neon pembe',
+        bgStops: ['#0d041a', '#1d0938', '#08071b'],
+        pattern: 'cyber',
+        patternColor: 'rgba(236, 72, 153, 0.09)',
+        orb1: 'rgba(236, 72, 153, 0.34)',
+        orb2: 'rgba(34, 211, 238, 0.28)',
+        glassFill: 'rgba(20, 9, 39, 0.62)',
+        glassStroke: 'rgba(236, 72, 153, 0.30)',
+        cardFill: 'rgba(236, 72, 153, 0.055)',
+        cardStroke: 'rgba(34, 211, 238, 0.20)',
+        ringStops: ['#22d3ee', '#ec4899'],
+        lvStops: ['#ec4899', '#8b5cf6'],
+        barStops: ['#22d3ee', '#a855f7', '#ec4899'],
+        barGlow: '#ec4899',
+        xpRightColor: '#22d3ee',
+        primaryAccent: '#ec4899',
+        secondaryAccent: '#22d3ee',
+        statAccents: ['#22d3ee', '#ec4899', '#c084fc', '#f472b6']
+    },
+    {
+        id: 'gold',
+        name: 'Altın Hükümdar',
+        shortName: 'GOLD LUX',
+        emoji: '👑',
+        price: 1000,
+        embedColor: 0xF59E0B,
+        tagline: 'Siyah mermer & şampanya altın',
+        bgStops: ['#0d0a04', '#1d1607', '#0a0803'],
+        pattern: 'luxury',
+        patternColor: 'rgba(251, 191, 36, 0.085)',
+        orb1: 'rgba(251, 191, 36, 0.30)',
+        orb2: 'rgba(245, 158, 11, 0.22)',
+        glassFill: 'rgba(22, 17, 8, 0.66)',
+        glassStroke: 'rgba(251, 191, 36, 0.36)',
+        cardFill: 'rgba(251, 191, 36, 0.055)',
+        cardStroke: 'rgba(251, 191, 36, 0.22)',
+        ringStops: ['#fef08a', '#d97706'],
+        lvStops: ['#fbbf24', '#b45309'],
+        barStops: ['#fef08a', '#f59e0b', '#b45309'],
+        barGlow: '#f59e0b',
+        xpRightColor: '#fde047',
+        primaryAccent: '#fbbf24',
+        secondaryAccent: '#f59e0b',
+        statAccents: ['#fef08a', '#fbbf24', '#f59e0b', '#fcd34d']
+    }
+];
+
+const THEME_MAP = new Map(PROFILE_THEMES.map(t => [t.id, t]));
+
+function getThemeById(themeId) {
+    return THEME_MAP.get(themeId) || PROFILE_THEMES[0];
+}
+
+function getUserOwnedThemes(uData) {
+    const owned = new Set(['classic']);
+    if (uData && Array.isArray(uData.ownedThemes)) {
+        for (const id of uData.ownedThemes) {
+            if (THEME_MAP.has(id)) owned.add(id);
+        }
+    }
+    return owned;
+}
+
+function getUserActiveThemeId(uData) {
+    const active = uData?.profileTheme || 'classic';
+    const owned = getUserOwnedThemes(uData);
+    return owned.has(active) ? active : 'classic';
+}
+
+function buildThemeShopView(guild, guildDb, user, renderCatalogFn) {
+    const uData = (guildDb.users && guildDb.users[user.id]) || {};
+    const currentPapel = uData.papel || 0;
+    const ownedSet = getUserOwnedThemes(uData);
+    const activeId = getUserActiveThemeId(uData);
+    const activeTheme = getThemeById(activeId);
+
+    const listLines = PROFILE_THEMES.map(t => {
+        const isActive = t.id === activeId;
+        const isOwned = ownedSet.has(t.id);
+        let statusTag = `**${t.price.toLocaleString('tr-TR')} papel** 🪙`;
+        if (isActive) statusTag = '`Aktif` ✅';
+        else if (isOwned) statusTag = '`Sahipsin`';
+        return `${t.emoji} **${t.name}** · ${statusTag}`;
+    });
+
+    const embed = new EmbedBuilder()
+        .setTitle('Profil kartı temaları')
+        .setColor(activeTheme.embedColor)
+        .setDescription(
+            `${listLines.join('\n')}\n\n` +
+            `Bakiyen: **${currentPapel.toLocaleString('tr-TR')} papel** · Aktif tema: **${activeTheme.name}**\n` +
+            `Sahip olduğun temalara ücretsiz geçebilir, yeni temaları kalıcı olarak alabilirsin.`
+        )
+        .setImage('attachment://profil-tema-katalogu.png');
+
+    const options = PROFILE_THEMES.map(t => {
+        const isActive = t.id === activeId;
+        const isOwned = ownedSet.has(t.id);
+        let description = `${t.price.toLocaleString('tr-TR')} papel · Kalıcı satın al`;
+        if (isActive) description = 'Şu an aktif teman';
+        else if (isOwned) description = 'Sahipsin · Ücretsiz kuşan';
+        return {
+            label: t.name,
+            description: description.slice(0, 100),
+            value: t.id,
+            emoji: t.emoji,
+            default: isActive
+        };
+    });
+
+    const components = [
+        new ActionRowBuilder().addComponents(
+            new StringSelectMenuBuilder()
+                .setCustomId('user_select_profile_theme')
+                .setPlaceholder('Tema seç (kuşan veya satın al)')
+                .addOptions(options)
+        ),
+        new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilini aç').setStyle(ButtonStyle.Success)
+        )
+    ];
+
+    const files = [];
+    if (typeof renderCatalogFn === 'function') {
+        const buf = renderCatalogFn(PROFILE_THEMES);
+        files.push(new AttachmentBuilder(buf, { name: 'profil-tema-katalogu.png' }));
+    }
+
+    return {
+        content: '',
+        embeds: [embed],
+        files,
+        attachments: [],
+        components,
+        ephemeral: true
+    };
+}
+
+function buildThemePurchaseConfirm(guild, guildDb, user, themeId) {
+    const theme = THEME_MAP.get(themeId);
+    if (!theme) {
+        return { error: '❌ Böyle bir profil teması bulunamadı.' };
+    }
+
+    const uData = (guildDb.users && guildDb.users[user.id]) || {};
+    const owned = getUserOwnedThemes(uData);
+    if (owned.has(theme.id)) {
+        return { alreadyOwned: true, theme };
+    }
+
+    const currentPapel = uData.papel || 0;
+    if (currentPapel < theme.price) {
+        return {
+            error: `❌ Yetersiz bakiye! **${theme.name}** teması için **${theme.price.toLocaleString('tr-TR')} papel** gerekiyor. Mevcut bakiyen: **${currentPapel.toLocaleString('tr-TR')} papel** *(+${(theme.price - currentPapel).toLocaleString('tr-TR')} papel daha lazım)*.`
+        };
+    }
+
+    const remaining = currentPapel - theme.price;
+    const embed = new EmbedBuilder()
+        .setTitle('🎨 Tema Satın Alma Onayı')
+        .setColor(theme.embedColor)
+        .setDescription(
+            `**${theme.emoji} ${theme.name}** temasını kalıcı olarak satın almak üzeresin.\n` +
+            `*${theme.tagline}*\n\n` +
+            `• **Fiyat:** \`${theme.price.toLocaleString('tr-TR')} papel\`\n` +
+            `• **Kullanım:** ♾️ **Kalıcı** *(İstediğin zaman temaların arasında ücretsiz geçebilirsin)*\n` +
+            `• **Bakiye:** \`${currentPapel.toLocaleString('tr-TR')}\` ➔ **\`${remaining.toLocaleString('tr-TR')} papel\`**`
+        );
+
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setCustomId(`btn_confirm_buy_theme_${theme.id}`)
+            .setLabel(`Onayla ve Al (${theme.price.toLocaleString('tr-TR')} papel)`)
+            .setEmoji('✅')
+            .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+            .setCustomId('btn_cancel_buy_theme')
+            .setLabel('Vazgeç')
+            .setEmoji('❌')
+            .setStyle(ButtonStyle.Danger)
+    );
+
+    return { payload: { embeds: [embed], components: [row], ephemeral: true } };
+}
+
+async function executeThemePurchase(interaction, db, guildId, themeId) {
+    ensureGuildDB(db, guildId);
+    const theme = THEME_MAP.get(themeId);
+    if (!theme) {
+        return interaction.update({ content: '❌ Tema bulunamadı.', embeds: [], components: [] }).catch(() => { });
+    }
+
+    if (!db[guildId].users[interaction.user.id]) {
+        db[guildId].users[interaction.user.id] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0 };
+    }
+    const uData = db[guildId].users[interaction.user.id];
+    if (uData.papel === undefined) uData.papel = 0;
+    if (uData.spentPapel === undefined) uData.spentPapel = 0;
+    if (!Array.isArray(uData.ownedThemes)) uData.ownedThemes = ['classic'];
+    if (!uData.ownedThemes.includes('classic')) uData.ownedThemes.push('classic');
+
+    if (uData.ownedThemes.includes(theme.id)) {
+        uData.profileTheme = theme.id;
+        saveDB(db);
+        return interaction.update({
+            content: `✅ **${theme.emoji} ${theme.name}** zaten sende vardı ve profiline aktif edildi!`,
+            embeds: [],
+            components: [
+                new ActionRowBuilder().addComponents(
+                    new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilini aç').setStyle(ButtonStyle.Success)
+                )
+            ]
+        }).catch(() => { });
+    }
+
+    if (uData.papel < theme.price) {
+        return interaction.update({
+            content: `❌ Yetersiz bakiye! **${theme.price.toLocaleString('tr-TR')} papel** gerekiyor, bakiyen: **${uData.papel.toLocaleString('tr-TR')} papel**.`,
+            embeds: [],
+            components: []
+        }).catch(() => { });
+    }
+
+    uData.papel -= theme.price;
+    uData.spentPapel += theme.price;
+    uData.ownedThemes.push(theme.id);
+    uData.profileTheme = theme.id;
+    saveDB(db);
+
+    return interaction.update({
+        content: `🎉 **${theme.emoji} ${theme.name}** temasını **${theme.price.toLocaleString('tr-TR')} papel** karşılığında kalıcı olarak aldın ve profiline otomatik uygulandı!\n💵 Kalan bakiyen: **${uData.papel.toLocaleString('tr-TR')} papel**`,
+        embeds: [],
+        components: [
+            new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Yeni Profilini Gör').setEmoji('✨').setStyle(ButtonStyle.Success),
+                new ButtonBuilder().setCustomId('btn_open_theme_shop').setLabel('Temalara Dön').setStyle(ButtonStyle.Secondary)
+            )
+        ]
+    }).catch(() => { });
+}
+
+module.exports = {
+    PROFILE_THEMES,
+    getThemeById,
+    getUserOwnedThemes,
+    getUserActiveThemeId,
+    buildThemeShopView,
+    buildThemePurchaseConfirm,
+    executeThemePurchase
+};

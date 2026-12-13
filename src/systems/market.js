@@ -122,9 +122,10 @@ function buildMarketView(guild, guildDb, user) {
 
     components.push(new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilim').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('btn_open_theme_shop').setLabel('Kart Temaları').setEmoji('🎨').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Yenile').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Papel Kazanılır?').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('btn_market_buy_lottery').setLabel(hasTicket ? 'Biletim: #' + ticketNo : '🎟️ Piyango Bileti Al (100 Papel)').setStyle(hasTicket ? ButtonStyle.Secondary : ButtonStyle.Danger).setDisabled(hasTicket)
+        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Kazanılır?').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('btn_market_buy_lottery').setLabel(hasTicket ? 'Biletim: #' + ticketNo : 'Piyango (100 Papel)').setEmoji('🎟️').setStyle(hasTicket ? ButtonStyle.Secondary : ButtonStyle.Danger).setDisabled(hasTicket)
     ));
 
     return { embeds: [embed], components, ephemeral: true };
@@ -187,6 +188,7 @@ function buildPublicMarketPayload(guild, guildDb) {
 
     components.push(new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilini aç').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('btn_open_theme_shop').setLabel('Kart temaları').setEmoji('🎨').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl kazanılır?').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('btn_public_market_buy_lottery').setLabel('Piyango (100 papel)').setEmoji('🎟️').setStyle(ButtonStyle.Secondary)
     ));

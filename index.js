@@ -16,7 +16,13 @@ const {
     AttachmentBuilder, ChannelType, AuditLogEvent, ActivityType
 } = require('discord.js');
 const fs = require('fs');
-const { renderProfileCardPNG } = require('./profileCard');
+const { renderProfileCardPNG, renderThemeCatalogPNG } = require('./profileCard');
+const {
+    getUserActiveThemeId,
+    buildThemeShopView,
+    buildThemePurchaseConfirm,
+    executeThemePurchase
+} = require('./src/systems/themes');
 const http = require('http');
 const { spawn, execFile } = require('child_process');
 const { Readable } = require('stream');
@@ -2110,7 +2116,8 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
         boostBadges,
         xpMult,
         guildName: guild.name,
-        activeTab
+        activeTab,
+        themeId: getUserActiveThemeId(uData)
     });
 
     const attachment = new AttachmentBuilder(pngBuffer, { name: `profil-${activeTab}.png` });
@@ -2124,6 +2131,7 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
 
     const actionRow = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Market').setEmoji('🏪').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('btn_open_theme_shop').setLabel('Tema').setEmoji('🎨').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId(`btn_prof_bio_${targetUser.id}`).setLabel('Biyografi').setEmoji('✏️').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Bilgi').setEmoji('ℹ️').setStyle(ButtonStyle.Secondary),
         isOptedOut
@@ -4960,6 +4968,26 @@ client.on('interactionCreate', async interaction => {
                 return interaction.reply(result.payload);
             }
 
+            if (interaction.customId === 'user_select_profile_theme') {
+                ensureGuildDB(db, guildId);
+                const targetThemeId = interaction.values[0];
+                const result = buildThemePurchaseConfirm(interaction.guild, db[guildId], interaction.user, targetThemeId);
+                if (result.error) {
+                    return interaction.reply({ content: result.error, ephemeral: true });
+                }
+                if (result.alreadyOwned) {
+                    if (!db[guildId].users[interaction.user.id]) {
+                        db[guildId].users[interaction.user.id] = { papel: 0 };
+                    }
+                    db[guildId].users[interaction.user.id].profileTheme = result.theme.id;
+                    saveDB(db);
+                    const updatedView = buildThemeShopView(interaction.guild, db[guildId], interaction.user, renderThemeCatalogPNG);
+                    updatedView.content = `✅ **${result.theme.emoji} ${result.theme.name}** profil kartına aktif edildi!`;
+                    return interaction.update(updatedView).catch(() => { });
+                }
+                return interaction.reply(result.payload);
+            }
+
             if (interaction.customId === 'select_radio_muzik' || interaction.customId === 'select_radio_haber') {
                 const voiceChannel = interaction.member?.voice?.channel;
                 if (!voiceChannel) {
@@ -6091,6 +6119,24 @@ client.on('interactionCreate', async interaction => {
             }
 
             // --- PROFİL VE MARKET BUTONLARI ---
+            if (customId === 'btn_open_theme_shop') {
+                ensureGuildDB(db, guildId);
+                return interaction.reply(buildThemeShopView(interaction.guild, db[guildId], interaction.user, renderThemeCatalogPNG)).catch(() => { });
+            }
+
+            if (customId.startsWith('btn_confirm_buy_theme_')) {
+                const targetThemeId = customId.replace('btn_confirm_buy_theme_', '');
+                return executeThemePurchase(interaction, db, guildId, targetThemeId);
+            }
+
+            if (customId === 'btn_cancel_buy_theme') {
+                return interaction.update({
+                    content: '❌ Tema satın alma işlemi iptal edildi. Bakiyenden herhangi bir Papel düşülmedi.',
+                    embeds: [],
+                    components: []
+                }).catch(() => { });
+            }
+
             if (customId.startsWith('btn_confirm_buy_role_')) {
                 const targetRoleId = customId.replace('btn_confirm_buy_role_', '');
                 return executeMarketRolePurchase(interaction, db, guildId, targetRoleId);
