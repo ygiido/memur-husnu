@@ -172,6 +172,11 @@ const PROFILE_THEMES = [
 
 const THEME_MAP = new Map(PROFILE_THEMES.map(t => [t.id, t]));
 const COMMUNITY_ROLE_ID = '1566248945309454376';
+const COMMUNITY_MARKET_DISCOUNT = 0.20;
+const COMMUNITY_DAILY_BONUS = 0.10;
+const COMMUNITY_GAME_WIN_BONUS = 0.15;
+const COMMUNITY_GAME_LOSS_INSURANCE = 0.20;
+const COMMUNITY_GAME_DAILY_CAP = 100;
 
 function getCommunityRole(guild) {
     if (!guild?.roles?.cache) return null;
@@ -186,6 +191,53 @@ function hasCommunityRole(member, guild) {
     const found = getCommunityRole(guild);
     if (found && member.roles.cache.has(found.id)) return true;
     return member.roles.cache.some(r => (r.name || '').toLowerCase().includes('community'));
+}
+
+function getEffectiveMarketPrice(basePrice, isCommunity) {
+    const p = Math.max(0, Number(basePrice) || 0);
+    if (p === 0) return 0;
+    if (!isCommunity) return p;
+    return Math.max(1, Math.round(p * (1 - COMMUNITY_MARKET_DISCOUNT)));
+}
+
+function getTrDateKey() {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul' }).format(new Date());
+}
+
+/**
+ * Community mini oyun avantajı: Kazançta +%15 bonus, kayıpta %20 sigorta (günlük toplam maks 100 Papel).
+ */
+function applyCommunityGamePerk(uData, isCommunity, type, amount) {
+    if (!isCommunity || !uData || !amount || amount <= 0) {
+        return { extra: 0, remaining: 0, note: '' };
+    }
+    const today = getTrDateKey();
+    if (!uData.communityGameCap || uData.communityGameCap.date !== today) {
+        uData.communityGameCap = { date: today, used: 0 };
+    }
+    const used = Math.max(0, Number(uData.communityGameCap.used) || 0);
+    const remainingBefore = Math.max(0, COMMUNITY_GAME_DAILY_CAP - used);
+    if (remainingBefore <= 0) {
+        return {
+            extra: 0,
+            remaining: 0,
+            note: `\n*(🌐 Community günlük ${COMMUNITY_GAME_DAILY_CAP} Papel mini oyun limitin doldu — yarın yenilenir.)*`
+        };
+    }
+
+    const rate = type === 'win' ? COMMUNITY_GAME_WIN_BONUS : COMMUNITY_GAME_LOSS_INSURANCE;
+    const rawExtra = Math.max(1, Math.round(amount * rate));
+    const extra = Math.min(rawExtra, remainingBefore);
+
+    uData.papel = (uData.papel || 0) + extra;
+    uData.communityGameCap.used = used + extra;
+    const remainingAfter = Math.max(0, COMMUNITY_GAME_DAILY_CAP - uData.communityGameCap.used);
+
+    const note = type === 'win'
+        ? `\n🌐 **Community Bonusu (+%15):** +${extra.toLocaleString('tr-TR')} Papel *(Günlük kalan limit: ${remainingAfter}/${COMMUNITY_GAME_DAILY_CAP})*`
+        : `\n🛡️ **Community Sigortası (%20):** +${extra.toLocaleString('tr-TR')} Papel iade *(Günlük kalan limit: ${remainingAfter}/${COMMUNITY_GAME_DAILY_CAP})*`;
+
+    return { extra, remaining: remainingAfter, note };
 }
 
 function getThemeById(themeId) {
@@ -222,11 +274,18 @@ function buildThemeShopView(guild, guildDb, user, renderCatalogFn, member = null
         const isActive = t.id === activeId;
         const isOwned = ownedSet.has(t.id);
         const locked = Boolean(t.communityOnly && !isCommunity);
+        const effPrice = getEffectiveMarketPrice(t.price, isCommunity);
         const lockPrefix = t.communityOnly ? (locked ? '🔒 ' : '✨ ') : '';
-        let statusTag = `**${t.price.toLocaleString('tr-TR')} papel** 🪙`;
+        let statusTag = isCommunity && effPrice < t.price
+            ? `~~${t.price.toLocaleString('tr-TR')}~~ **${effPrice.toLocaleString('tr-TR')} papel** 🪙`
+            : `**${t.price.toLocaleString('tr-TR')} papel** 🪙`;
         if (isActive) statusTag = '`Aktif` ✅';
         else if (isOwned) statusTag = '`Sahipsin`';
-        else if (t.communityOnly) statusTag = `**${t.price.toLocaleString('tr-TR')} papel** 🪙 *(${locked ? 'Community Özel' : 'Community Açık'})*`;
+        else if (t.communityOnly) {
+            statusTag = locked
+                ? `**${t.price.toLocaleString('tr-TR')} papel** 🪙 *(Community Özel)*`
+                : `~~${t.price.toLocaleString('tr-TR')}~~ **${effPrice.toLocaleString('tr-TR')} papel** 🪙 *(-%20 Community)*`;
+        }
         return `${lockPrefix}${t.emoji} **${t.name}** · ${statusTag}`;
     });
 
@@ -236,7 +295,7 @@ function buildThemeShopView(guild, guildDb, user, renderCatalogFn, member = null
         .setDescription(
             `${listLines.join('\n')}\n\n` +
             `Bakiyen: **${currentPapel.toLocaleString('tr-TR')} papel** · Aktif tema: **${activeTheme.name}**\n` +
-            `${isCommunity ? `✅ ${communityMention} rolün aktif — tüm özel temalara erişebilirsin.` : `🔒 Kızıl Alev, Siberpunk Neon ve Altın Hükümdar temaları ${communityMention} rolüne özeldir.`}`
+            `${isCommunity ? `✅ ${communityMention} aktif — tüm temalarda **%20 indirim** ve özel temalar açık.` : `🔒 Kızıl Alev, Siberpunk Neon ve Altın Hükümdar temaları ${communityMention} rolüne özeldir.`}`
         )
         .setImage('attachment://profil-tema-katalogu.png');
 
@@ -244,7 +303,10 @@ function buildThemeShopView(guild, guildDb, user, renderCatalogFn, member = null
         const isActive = t.id === activeId;
         const isOwned = ownedSet.has(t.id);
         const locked = Boolean(t.communityOnly && !isCommunity);
-        let description = `${t.price.toLocaleString('tr-TR')} papel · Kalıcı satın al`;
+        const effPrice = getEffectiveMarketPrice(t.price, isCommunity);
+        let description = isCommunity && effPrice < t.price
+            ? `${effPrice.toLocaleString('tr-TR')} papel (-%20 Community) · Kalıcı`
+            : `${t.price.toLocaleString('tr-TR')} papel · Kalıcı satın al`;
         if (isActive) description = 'Şu an aktif teman';
         else if (locked) description = `Community rolüne özel · ${t.price.toLocaleString('tr-TR')} papel`;
         else if (isOwned) description = 'Sahipsin · Ücretsiz kuşan';
@@ -305,21 +367,26 @@ function buildThemePurchaseConfirm(guild, guildDb, user, themeId, member = null)
         return { alreadyOwned: true, theme };
     }
 
+    const isCommunity = hasCommunityRole(member, guild);
+    const finalPrice = getEffectiveMarketPrice(theme.price, isCommunity);
     const currentPapel = uData.papel || 0;
-    if (currentPapel < theme.price) {
+    if (currentPapel < finalPrice) {
         return {
-            error: `❌ Yetersiz bakiye! **${theme.name}** teması için **${theme.price.toLocaleString('tr-TR')} papel** gerekiyor. Mevcut bakiyen: **${currentPapel.toLocaleString('tr-TR')} papel** *(+${(theme.price - currentPapel).toLocaleString('tr-TR')} papel daha lazım)*.`
+            error: `❌ Yetersiz bakiye! **${theme.name}** teması için **${finalPrice.toLocaleString('tr-TR')} papel** gerekiyor. Mevcut bakiyen: **${currentPapel.toLocaleString('tr-TR')} papel** *(+${(finalPrice - currentPapel).toLocaleString('tr-TR')} papel daha lazım)*.`
         };
     }
 
-    const remaining = currentPapel - theme.price;
+    const remaining = currentPapel - finalPrice;
+    const priceDisplay = isCommunity && finalPrice < theme.price
+        ? `~~${theme.price.toLocaleString('tr-TR')}~~ **\`${finalPrice.toLocaleString('tr-TR')} papel\`** *(-%20 Community İndirimi)*`
+        : `\`${finalPrice.toLocaleString('tr-TR')} papel\``;
     const embed = new EmbedBuilder()
         .setTitle('🎨 Tema Satın Alma Onayı')
         .setColor(theme.embedColor)
         .setDescription(
             `**${theme.emoji} ${theme.name}** temasını kalıcı olarak satın almak üzeresin.\n` +
             `*${theme.tagline}*\n\n` +
-            `• **Fiyat:** \`${theme.price.toLocaleString('tr-TR')} papel\`\n` +
+            `• **Fiyat:** ${priceDisplay}\n` +
             `• **Kullanım:** ♾️ **Kalıcı** *(İstediğin zaman temaların arasında ücretsiz geçebilirsin)*\n` +
             `• **Bakiye:** \`${currentPapel.toLocaleString('tr-TR')}\` ➔ **\`${remaining.toLocaleString('tr-TR')} papel\`**`
         );
@@ -327,7 +394,7 @@ function buildThemePurchaseConfirm(guild, guildDb, user, themeId, member = null)
     const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
             .setCustomId(`btn_confirm_buy_theme_${theme.id}`)
-            .setLabel(`Onayla ve Al (${theme.price.toLocaleString('tr-TR')} papel)`)
+            .setLabel(`Onayla ve Al (${finalPrice.toLocaleString('tr-TR')} papel)`)
             .setEmoji('✅')
             .setStyle(ButtonStyle.Success),
         new ButtonBuilder()
@@ -380,22 +447,26 @@ async function executeThemePurchase(interaction, db, guildId, themeId) {
         }).catch(() => { });
     }
 
-    if (uData.papel < theme.price) {
+    const isCommunity = hasCommunityRole(interaction.member, interaction.guild);
+    const finalPrice = getEffectiveMarketPrice(theme.price, isCommunity);
+
+    if (uData.papel < finalPrice) {
         return interaction.update({
-            content: `❌ Yetersiz bakiye! **${theme.price.toLocaleString('tr-TR')} papel** gerekiyor, bakiyen: **${uData.papel.toLocaleString('tr-TR')} papel**.`,
+            content: `❌ Yetersiz bakiye! **${finalPrice.toLocaleString('tr-TR')} papel** gerekiyor, bakiyen: **${uData.papel.toLocaleString('tr-TR')} papel**.`,
             embeds: [],
             components: []
         }).catch(() => { });
     }
 
-    uData.papel -= theme.price;
-    uData.spentPapel += theme.price;
+    uData.papel -= finalPrice;
+    uData.spentPapel += finalPrice;
     uData.ownedThemes.push(theme.id);
     uData.profileTheme = theme.id;
     saveDB(db);
 
+    const discountNote = isCommunity && finalPrice < theme.price ? ' *(-%20 Community İndirimi)*' : '';
     return interaction.update({
-        content: `🎉 **${theme.emoji} ${theme.name}** temasını **${theme.price.toLocaleString('tr-TR')} papel** karşılığında kalıcı olarak aldın ve profiline otomatik uygulandı!\n💵 Kalan bakiyen: **${uData.papel.toLocaleString('tr-TR')} papel**`,
+        content: `🎉 **${theme.emoji} ${theme.name}** temasını **${finalPrice.toLocaleString('tr-TR')} papel**${discountNote} karşılığında kalıcı olarak aldın ve profiline otomatik uygulandı!\n💵 Kalan bakiyen: **${uData.papel.toLocaleString('tr-TR')} papel**`,
         embeds: [],
         components: [
             new ActionRowBuilder().addComponents(
@@ -408,6 +479,16 @@ async function executeThemePurchase(interaction, db, guildId, themeId) {
 
 module.exports = {
     PROFILE_THEMES,
+    COMMUNITY_ROLE_ID,
+    COMMUNITY_MARKET_DISCOUNT,
+    COMMUNITY_DAILY_BONUS,
+    COMMUNITY_GAME_WIN_BONUS,
+    COMMUNITY_GAME_LOSS_INSURANCE,
+    COMMUNITY_GAME_DAILY_CAP,
+    getCommunityRole,
+    hasCommunityRole,
+    getEffectiveMarketPrice,
+    applyCommunityGamePerk,
     getThemeById,
     getUserOwnedThemes,
     getUserActiveThemeId,

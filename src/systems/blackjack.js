@@ -1,5 +1,6 @@
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { saveDB } = require('../db');
+const { applyCommunityGamePerk } = require('./themes');
 
 const activeBlackjackGames = new Map();
 
@@ -119,15 +120,18 @@ function resolveBlackjackDealer(game, db, guildId, uData) {
     if (dTotal > 21) {
         const win = game.bet * 2;
         uData.papel += win;
-        statusText = `🎉 **TEBRİKLER, KAZANDINIZ!**\nKrupiye 21'i aştı ve battı (${dTotal})!\n💵 Kazanç: **+${game.bet.toLocaleString('tr-TR')} Papel**\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
+        const perk = applyCommunityGamePerk(uData, Boolean(game.isCommunity), 'win', game.bet);
+        statusText = `🎉 **TEBRİKLER, KAZANDINIZ!**\nKrupiye 21'i aştı ve battı (${dTotal})!\n💵 Kazanç: **+${game.bet.toLocaleString('tr-TR')} Papel**${perk.note}\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
         color = 0x57F287;
     } else if (pTotal > dTotal) {
         const win = game.bet * 2;
         uData.papel += win;
-        statusText = `🎉 **TEBRİKLER, KAZANDINIZ!**\nEliniz (${pTotal}) krupiyeden (${dTotal}) daha yüksek!\n💵 Kazanç: **+${game.bet.toLocaleString('tr-TR')} Papel**\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
+        const perk = applyCommunityGamePerk(uData, Boolean(game.isCommunity), 'win', game.bet);
+        statusText = `🎉 **TEBRİKLER, KAZANDINIZ!**\nEliniz (${pTotal}) krupiyeden (${dTotal}) daha yüksek!\n💵 Kazanç: **+${game.bet.toLocaleString('tr-TR')} Papel**${perk.note}\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
         color = 0x57F287;
     } else if (dTotal > pTotal) {
-        statusText = `💀 **KAYBETTİNİZ!**\nKrupiyenin eli (${dTotal}) sizinkinden (${pTotal}) yüksek.\n💸 Kayıp: **-${game.bet.toLocaleString('tr-TR')} Papel**\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
+        const perk = applyCommunityGamePerk(uData, Boolean(game.isCommunity), 'loss', game.bet);
+        statusText = `💀 **KAYBETTİNİZ!**\nKrupiyenin eli (${dTotal}) sizinkinden (${pTotal}) yüksek.\n💸 Kayıp: **-${game.bet.toLocaleString('tr-TR')} Papel**${perk.note}\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`;
         color = 0xED4245;
     } else {
         uData.papel += game.bet;

@@ -18,6 +18,9 @@ const {
 const fs = require('fs');
 const { renderProfileCardPNG, renderThemeCatalogPNG } = require('./profileCard');
 const {
+    COMMUNITY_DAILY_BONUS,
+    hasCommunityRole,
+    applyCommunityGamePerk,
     getUserActiveThemeId,
     buildThemeShopView,
     buildThemePurchaseConfirm,
@@ -2079,6 +2082,7 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
     const piyangoBilet = rawPiyango ? (typeof rawPiyango === 'object' ? rawPiyango.no : rawPiyango) : null;
     const { xpMult, papelMult } = getMemberMarketMultipliers(memberObj, guildDb);
     const boostBadges = [];
+    if (hasCommunityRole(memberObj, guild)) boostBadges.push({ label: 'COMMUNITY', color: '#22d3ee', kind: 'community' });
     if (xpMult > 1) boostBadges.push({ label: '2X XP AKTİF', color: '#38bdf8' });
     if (papelMult > 1) boostBadges.push({ label: '2X PAPEL AKTİF', color: '#facc15' });
 
@@ -3847,12 +3851,18 @@ client.on('interactionCreate', async interaction => {
 
                 const baseOdul = Math.floor(Math.random() * 11) + 5; // 5 ile 15 arasında rastgele (dahil)
                 const { papelMult } = getMemberMarketMultipliers(interaction.member, db[guildId]);
-                const gunlukOdul = baseOdul * papelMult;
+                const isCommunity = hasCommunityRole(interaction.member, interaction.guild);
+                const rawOdul = baseOdul * papelMult;
+                const communityExtra = isCommunity ? Math.max(1, Math.round(rawOdul * COMMUNITY_DAILY_BONUS)) : 0;
+                const gunlukOdul = rawOdul + communityExtra;
                 uData.lastDaily = now;
                 uData.papel += gunlukOdul;
                 saveDB(db);
 
-                const bonusNote = papelMult > 1 ? ` *(💵 **2x Papel** rol bonusu aktif: ${baseOdul} → ${gunlukOdul} Papel!)*` : '';
+                const notes = [];
+                if (papelMult > 1) notes.push(`💵 **2x Papel** (${baseOdul} → ${rawOdul})`);
+                if (communityExtra > 0) notes.push(`🌐 **+%10 Community** (+${communityExtra} Papel)`);
+                const bonusNote = notes.length > 0 ? ` *(${notes.join(' • ')})*` : '';
                 return fastReply(interaction, {
                     content: `🎉 Tebrikler! 24 saatlik günlük **${gunlukOdul} Papel** 💵 ödülünüzü aldınız.${bonusNote}\nGüncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
                 }, deferEphemeral);
@@ -3898,13 +3908,15 @@ client.on('interactionCreate', async interaction => {
                 };
                 const secimText = secimMap[secim] || secim;
 
+                const isCommunity = hasCommunityRole(interaction.member, interaction.guild);
                 if (outcome === 'dik') {
                     if (secim === 'dik') {
                         const kazanc = miktar * 25;
                         uData.papel += kazanc;
+                        const perk = applyCommunityGamePerk(uData, isCommunity, 'win', kazanc);
                         saveDB(db);
                         return fastReply(interaction, {
-                            content: `🪙 **Yazı-Tura Sonucu:** Para **DİK** geldi! 🪙⚡\nTahmininiz: **${secimText}**\n\n🎉 **İNANILMAZ ŞANS!** Paranın dik duracağını doğru tahmin ettiniz!\n🔥 Bahsinizin tam **25 katı** ödendi: **+${kazanc.toLocaleString('tr-TR')} Papel**!\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
+                            content: `🪙 **Yazı-Tura Sonucu:** Para **DİK** geldi! 🪙⚡\nTahmininiz: **${secimText}**\n\n🎉 **İNANILMAZ ŞANS!** Paranın dik duracağını doğru tahmin ettiniz!\n🔥 Bahsinizin tam **25 katı** ödendi: **+${kazanc.toLocaleString('tr-TR')} Papel**!${perk.note}\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
                         }, deferEphemeral);
                     } else {
                         return fastReply(interaction, {
@@ -3915,15 +3927,17 @@ client.on('interactionCreate', async interaction => {
                     const outcomeText = outcome === 'yazi' ? 'Yazı 🪙' : 'Tura 🪙';
                     if (secim === outcome) {
                         uData.papel += miktar;
+                        const perk = applyCommunityGamePerk(uData, isCommunity, 'win', miktar);
                         saveDB(db);
                         return fastReply(interaction, {
-                            content: `🪙 **Yazı-Tura Sonucu:** ${outcomeText}\nTahmininiz: **${secimText}**\n\n🎉 **Tebrikler, kazandınız!** +${miktar.toLocaleString('tr-TR')} Papel kazandınız.\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
+                            content: `🪙 **Yazı-Tura Sonucu:** ${outcomeText}\nTahmininiz: **${secimText}**\n\n🎉 **Tebrikler, kazandınız!** +${miktar.toLocaleString('tr-TR')} Papel kazandınız.${perk.note}\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
                         }, deferEphemeral);
                     } else {
                         uData.papel -= miktar;
+                        const perk = applyCommunityGamePerk(uData, isCommunity, 'loss', miktar);
                         saveDB(db);
                         return fastReply(interaction, {
-                            content: `🪙 **Yazı-Tura Sonucu:** ${outcomeText}\nTahmininiz: **${secimText}**\n\n💀 **Maalesef kaybettiniz!** -${miktar.toLocaleString('tr-TR')} Papel kaybettiniz.\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
+                            content: `🪙 **Yazı-Tura Sonucu:** ${outcomeText}\nTahmininiz: **${secimText}**\n\n💀 **Maalesef kaybettiniz!** -${miktar.toLocaleString('tr-TR')} Papel kaybettiniz.${perk.note}\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
                         }, deferEphemeral);
                     }
                 }
@@ -3971,19 +3985,22 @@ client.on('interactionCreate', async interaction => {
 
                 const slotVisual = `╔══════════════╗\n║  ${s1}  │  ${s2}  │  ${s3}  ║\n╚══════════════╝`;
 
+                const isCommunitySlot = hasCommunityRole(interaction.member, interaction.guild);
                 if (winMultiplier > 0) {
                     const kazanilan = Math.ceil(miktar * winMultiplier);
                     const netKar = Math.max(1, kazanilan - miktar);
                     uData.papel += netKar;
+                    const perk = applyCommunityGamePerk(uData, isCommunitySlot, 'win', netKar);
                     saveDB(db);
                     return fastReply(interaction, {
-                        content: `🎰 **Slot Makinesi Çevrildi:**\n\`\`\`\n${slotVisual}\n\`\`\`\n🎉 **Tebrikler! (${winMultiplier}x Kazanç)**\n+${netKar} Papel kazandınız!\n💵 Güncel Bakiyeniz: **${uData.papel} Papel**`
+                        content: `🎰 **Slot Makinesi Çevrildi:**\n\`\`\`\n${slotVisual}\n\`\`\`\n🎉 **Tebrikler! (${winMultiplier}x Kazanç)**\n+${netKar.toLocaleString('tr-TR')} Papel kazandınız!${perk.note}\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
                     }, deferEphemeral);
                 } else {
                     uData.papel -= miktar;
+                    const perk = applyCommunityGamePerk(uData, isCommunitySlot, 'loss', miktar);
                     saveDB(db);
                     return fastReply(interaction, {
-                        content: `🎰 **Slot Makinesi Çevrildi:**\n\`\`\`\n${slotVisual}\n\`\`\`\n💀 **Maalesef kaybettiniz!**\n-${miktar} Papel kaybettiniz.\n💵 Güncel Bakiyeniz: **${uData.papel} Papel**`
+                        content: `🎰 **Slot Makinesi Çevrildi:**\n\`\`\`\n${slotVisual}\n\`\`\`\n💀 **Maalesef kaybettiniz!**\n-${miktar.toLocaleString('tr-TR')} Papel kaybettiniz.${perk.note}\n💵 Güncel Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`
                     }, deferEphemeral);
                 }
             }
@@ -4025,6 +4042,7 @@ client.on('interactionCreate', async interaction => {
                     userTag: interaction.user.username,
                     guildId,
                     bet: miktar,
+                    isCommunity: hasCommunityRole(interaction.member, interaction.guild),
                     deck,
                     playerCards,
                     dealerCards,
@@ -4048,11 +4066,13 @@ client.on('interactionCreate', async interaction => {
                         return interaction.editReply({ embeds: [embed], components: [] });
                     } else {
                         const totalWin = Math.floor(miktar * 2.5);
+                        const netProfit = totalWin - miktar;
                         uData.papel += totalWin;
+                        const perk = applyCommunityGamePerk(uData, game.isCommunity, 'win', netProfit);
                         saveDB(db);
                         const embed = buildBlackjackEmbed(
                             game,
-                            `👑 **BLACKJACK! DOĞAL 21 İLE KAZANDINIZ!**\nİlk dağıtımda 21 yakaladınız (3:2 oranla kazanç)!\n💵 Net Kazanç: **+${(totalWin - miktar).toLocaleString('tr-TR')} Papel**\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
+                            `👑 **BLACKJACK! DOĞAL 21 İLE KAZANDINIZ!**\nİlk dağıtımda 21 yakaladınız (3:2 oranla kazanç)!\n💵 Net Kazanç: **+${netProfit.toLocaleString('tr-TR')} Papel**${perk.note}\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
                             true,
                             0xF1C40F
                         );
@@ -5521,10 +5541,11 @@ client.on('interactionCreate', async interaction => {
 
                     if (pTotal > 21) {
                         activeBlackjackGames.delete(interaction.user.id);
+                        const perk = applyCommunityGamePerk(uData, Boolean(game.isCommunity), 'loss', game.bet);
                         saveDB(db);
                         const embed = buildBlackjackEmbed(
                             game,
-                            `💥 **BATTINIZ! (BUST)**\nEliniz 21'i aştı (${pTotal})!\n💸 Kayıp: **-${game.bet.toLocaleString('tr-TR')} Papel**\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
+                            `💥 **BATTINIZ! (BUST)**\nEliniz 21'i aştı (${pTotal})!\n💸 Kayıp: **-${game.bet.toLocaleString('tr-TR')} Papel**${perk.note}\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
                             true,
                             0xED4245
                         );
@@ -5570,10 +5591,11 @@ client.on('interactionCreate', async interaction => {
                     activeBlackjackGames.delete(interaction.user.id);
 
                     if (pTotal > 21) {
+                        const perk = applyCommunityGamePerk(uData, Boolean(game.isCommunity), 'loss', game.bet);
                         saveDB(db);
                         const embed = buildBlackjackEmbed(
                             game,
-                            `💥 **BATTINIZ! (BUST)**\nİkiye katladınız ve çektiğiniz kartla eliniz 21'i aştı (${pTotal})!\n💸 Kayıp: **-${game.bet.toLocaleString('tr-TR')} Papel**\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
+                            `💥 **BATTINIZ! (BUST)**\nİkiye katladınız ve çektiğiniz kartla eliniz 21'i aştı (${pTotal})!\n💸 Kayıp: **-${game.bet.toLocaleString('tr-TR')} Papel**${perk.note}\n💰 Güncel Bakiye: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
                             true,
                             0xED4245
                         );

@@ -7,6 +7,7 @@ const {
 } = require('discord.js');
 const { formatDurationLabel, formatMarketBonusLabel } = require('../config');
 const { ensureGuildDB, saveDB } = require('../db');
+const { COMMUNITY_ROLE_ID, hasCommunityRole, getEffectiveMarketPrice } = require('./themes');
 
 function formatCleanMarketDuration(days) {
     if (!days || days <= 0) return 'Kalıcı';
@@ -260,12 +261,14 @@ function buildMarketPurchaseConfirm(guild, guildDb, member, user, targetRoleId) 
         return { error: '⚠️ Zaten bu role sahipsiniz!' };
     }
 
+    const isCommunity = hasCommunityRole(member, guild);
+    const finalPrice = getEffectiveMarketPrice(item.price, isCommunity);
     const uData = (guildDb.users && guildDb.users[user.id]) || {};
     const currentPapel = uData.papel || 0;
 
-    if (currentPapel < item.price) {
+    if (currentPapel < finalPrice) {
         return {
-            error: `❌ Yetersiz bakiye! Bu rolü satın almak için **${item.price.toLocaleString('tr-TR')} Papel** gerekiyor. Mevcut bakiyeniz: **${currentPapel.toLocaleString('tr-TR')} Papel** *(+${(item.price - currentPapel).toLocaleString('tr-TR')} Papel daha lazım)*.`
+            error: `❌ Yetersiz bakiye! Bu rolü satın almak için **${finalPrice.toLocaleString('tr-TR')} Papel** gerekiyor. Mevcut bakiyeniz: **${currentPapel.toLocaleString('tr-TR')} Papel** *(+${(finalPrice - currentPapel).toLocaleString('tr-TR')} Papel daha lazım)*.`
         };
     }
 
@@ -274,15 +277,28 @@ function buildMarketPurchaseConfirm(guild, guildDb, member, user, targetRoleId) 
     const isTemp = item.durationDays && item.durationDays > 0;
     const cleanDur = formatCleanMarketDuration(item.durationDays);
     const bonusLbl = formatMarketBonusLabel(item);
-    const remainingPapel = currentPapel - item.price;
+    const remainingPapel = currentPapel - finalPrice;
+    const isBuyingCommunityRole = targetRoleId === COMMUNITY_ROLE_ID || (roleObj?.name || '').toLowerCase().includes('community');
+
+    const priceLine = isCommunity && finalPrice < item.price
+        ? `> 💰 **Fiyat:** ~~${item.price.toLocaleString('tr-TR')}~~ **\`${finalPrice.toLocaleString('tr-TR')} Papel\`** *(-%20 Community İndirimi)*`
+        : `> 💰 **Fiyat:** \`${finalPrice.toLocaleString('tr-TR')} Papel\``;
 
     const lines = [
         `> 🎭 **Seçilen Rol:** <@&${targetRoleId}>`,
-        `> 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\``,
+        priceLine,
         `> ⏱️ **Kullanım Süresi:** ${isTemp ? `⏳ **${cleanDur}** *(Süre bitince otomatik kaldırılır)*` : '♾️ **Kalıcı (Ömür Boyu)**'}`
     ];
     if (bonusLbl) {
         lines.push(`> ✨ **Aktif Özellik:** **${bonusLbl}**`);
+    }
+    if (isBuyingCommunityRole) {
+        lines.push('');
+        lines.push('🌐 **Community Rolü Avantajları:**');
+        lines.push('• Markette tüm roller, boostlar ve temalarda **%20 indirim**');
+        lines.push('• `/gunluk` ödülünde kalıcı **+%10 fazla Papel**');
+        lines.push('• `/profil` kartında özel **`COMMUNITY`** damgası + 3 özel tema kilidi');
+        lines.push('• Mini oyunlarda kazançta **+%15 bonus**, kayıpta **%20 sigorta** *(günlük maks 100 Papel)*');
     }
     lines.push('');
     lines.push(`💳 **Bakiye Özeti:** \`${currentPapel.toLocaleString('tr-TR')} Papel\` ➔ **\`${remainingPapel.toLocaleString('tr-TR')} Papel\`**`);
@@ -300,7 +316,7 @@ function buildMarketPurchaseConfirm(guild, guildDb, member, user, targetRoleId) 
     const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
             .setCustomId(`btn_confirm_buy_role_${targetRoleId}`)
-            .setLabel(`Onayla ve Satın Al (${item.price.toLocaleString('tr-TR')} Papel)`)
+            .setLabel(`Onayla ve Satın Al (${finalPrice.toLocaleString('tr-TR')} Papel)`)
             .setEmoji('✅')
             .setStyle(ButtonStyle.Success),
         new ButtonBuilder()
@@ -336,16 +352,19 @@ async function executeMarketRolePurchase(interaction, db, guildId, targetRoleId)
     if (uData.papel === undefined) uData.papel = 0;
     if (uData.spentPapel === undefined) uData.spentPapel = 0;
 
-    if (uData.papel < item.price) {
+    const isCommunity = hasCommunityRole(interaction.member, interaction.guild);
+    const finalPrice = getEffectiveMarketPrice(item.price, isCommunity);
+
+    if (uData.papel < finalPrice) {
         return interaction.update({
-            content: `❌ Yetersiz bakiye! Bu rolü satın almak için **${item.price.toLocaleString('tr-TR')} Papel** gerekiyor. Mevcut bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**.`,
+            content: `❌ Yetersiz bakiye! Bu rolü satın almak için **${finalPrice.toLocaleString('tr-TR')} Papel** gerekiyor. Mevcut bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**.`,
             embeds: [],
             components: []
         }).catch(() => { });
     }
 
-    uData.papel -= item.price;
-    uData.spentPapel += item.price;
+    uData.papel -= finalPrice;
+    uData.spentPapel += finalPrice;
 
     const isTemporary = item.durationDays && item.durationDays > 0;
     let expiresAt = null;
@@ -372,16 +391,17 @@ async function executeMarketRolePurchase(interaction, db, guildId, targetRoleId)
             : '\n♾️ **Süre:** **Kalıcı (Ömür Boyu)**';
         const bonusLbl = formatMarketBonusLabel(item);
         const bonusText = bonusLbl ? `\n✨ **Aktif Özellik:** **${bonusLbl}** *(Rol sende olduğu sürece otomatik işler)*` : '';
+        const discountNote = isCommunity && finalPrice < item.price ? ' *(-%20 Community İndirimi)*' : '';
 
         return interaction.update({
-            content: `🎉 Tebrikler! **${item.price.toLocaleString('tr-TR')} Papel** karşılığında <@&${targetRoleId}> rolünü başarıyla satın aldınız!${durText}${bonusText}\n💵 Kalan Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
+            content: `🎉 Tebrikler! **${finalPrice.toLocaleString('tr-TR')} Papel**${discountNote} karşılığında <@&${targetRoleId}> rolünü başarıyla satın aldınız!${durText}${bonusText}\n💵 Kalan Bakiyeniz: **${uData.papel.toLocaleString('tr-TR')} Papel**`,
             embeds: [],
             components: []
         }).catch(() => { });
     } catch (err) {
         // Rol verilemezse bakiyeyi ve süreli kaydı eksiksiz iade et
-        uData.papel += item.price;
-        uData.spentPapel -= item.price;
+        uData.papel += finalPrice;
+        uData.spentPapel -= finalPrice;
         if (isTemporary && Array.isArray(db[guildId].tempUserRoles)) {
             db[guildId].tempUserRoles = db[guildId].tempUserRoles.filter(tr => !(tr.userId === interaction.user.id && tr.roleId === targetRoleId));
         }

@@ -444,35 +444,57 @@ async function renderProfileCardPNG(data) {
         for (const badge of boostBadges) {
             const label = String(badge.label || '').toUpperCase();
             const color = badge.color || '#38bdf8';
+            const isStamp = badge.kind === 'community';
             if (!label) continue;
 
             ctx.font = '700 10.5px Poppins';
             const textW = ctx.measureText(label).width;
-            const pillW = textW + 26; // sol parlayan nokta + padding
+            const pillW = textW + (isStamp ? 28 : 26); // sol parlayan nokta/elmas + padding
             if (pillX + pillW > maxPillRight) break;
 
             ctx.save();
             drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 11);
-            ctx.fillStyle = `${color}22`;
+            if (isStamp) {
+                const stampGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY);
+                stampGrad.addColorStop(0, 'rgba(34, 211, 238, 0.28)');
+                stampGrad.addColorStop(1, 'rgba(99, 102, 241, 0.28)');
+                ctx.fillStyle = stampGrad;
+            } else {
+                ctx.fillStyle = `${color}22`;
+            }
             ctx.fill();
-            ctx.lineWidth = 1.2;
-            ctx.strokeStyle = `${color}99`;
+            ctx.lineWidth = isStamp ? 1.4 : 1.2;
+            ctx.strokeStyle = isStamp ? '#38bdf8' : `${color}99`;
             ctx.shadowColor = color;
-            ctx.shadowBlur = 10;
+            ctx.shadowBlur = isStamp ? 12 : 10;
             ctx.stroke();
             ctx.shadowBlur = 0;
 
-            // Parlayan durum noktası
-            ctx.beginPath();
-            ctx.arc(pillX + 10, pillY + pillH / 2, 3.2, 0, Math.PI * 2);
-            ctx.fillStyle = color;
-            ctx.fill();
+            if (isStamp) {
+                // Elmas damga ikonu (COMMUNITY)
+                const dx = pillX + 11;
+                const dy = pillY + pillH / 2;
+                ctx.beginPath();
+                ctx.moveTo(dx, dy - 4.2);
+                ctx.lineTo(dx + 4.2, dy);
+                ctx.lineTo(dx, dy + 4.2);
+                ctx.lineTo(dx - 4.2, dy);
+                ctx.closePath();
+                ctx.fillStyle = '#7dd3fc';
+                ctx.fill();
+            } else {
+                // Parlayan durum noktası
+                ctx.beginPath();
+                ctx.arc(pillX + 10, pillY + pillH / 2, 3.2, 0, Math.PI * 2);
+                ctx.fillStyle = color;
+                ctx.fill();
+            }
 
             // Rozet yazısı
             ctx.fillStyle = '#f8fafc';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            ctx.fillText(label, pillX + 18, pillY + pillH / 2 + 0.5);
+            ctx.fillText(label, pillX + (isStamp ? 20 : 18), pillY + pillH / 2 + 0.5);
             ctx.restore();
 
             pillX += pillW + 8;
