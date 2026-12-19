@@ -396,18 +396,6 @@ function getSlashCommands() {
             description: 'Sunucunun Yılbaşı Ağacını geliştirir ve XP kazandırır (8 saatte bir).'
         },
         {
-            name: 'kartopu',
-            description: 'Bir kullanıcıya kartopu fırlatır (1 saatte bir).',
-            options: [
-                { name: 'kullanici', type: 6, description: 'Kartopu fırlatılacak kullanıcıyı seçin', required: true }
-            ]
-        },
-        {
-            name: 'yilin-enleri',
-            description: 'Sunucunun mesaj, ses, seviye ve ekonomi liderlerini açıklar (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString()
-        },
-        {
             name: 'piyango',
             description: 'Yılbaşı piyango bileti satın alma, görüntüleme ve çekiliş sistemi.',
             options: [
@@ -423,14 +411,6 @@ function getSlashCommands() {
                         { name: 'Piyango Çekilişini Yap (Sadece Yöneticiler)', value: 'cek' }
                     ]
                 }
-            ]
-        },
-        {
-            name: 'etkinlik-paneli',
-            description: 'Kış temalı eğlence buton rolü panelini kanala gönderir (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'kanal', type: 7, description: 'Panelin gönderileceği metin kanalı (Boş bırakılırsa bulunduğunuz kanal)', required: false }
             ]
         },
         {
