@@ -4192,58 +4192,16 @@ client.on('interactionCreate', async interaction => {
             // YILBAŞI & KIŞ ETKİNLİĞİ KOMUTLARI
             // ============================================================================
 
-            // 1. /agac (8 Saatte bir sunucu ağacını büyütme)
+            // 1. /agac (Etkinlik sona erdi — kullanıma kapatıldı)
             if (commandName === 'agac') {
                 ensureGuildDB(db, guildId);
-                const uData = db[guildId].users[interaction.user.id];
-                const now = Date.now();
-                const COOLDOWN_8H = 8 * 60 * 60 * 1000;
-
-                if (uData.lastAgac && (now - uData.lastAgac < COOLDOWN_8H)) {
-                    const kalanMs = COOLDOWN_8H - (now - uData.lastAgac);
-                    const kalanSaat = Math.floor(kalanMs / (60 * 60 * 1000));
-                    const kalanDakika = Math.floor((kalanMs % (60 * 60 * 1000)) / (60 * 1000));
-                    return interaction.editReply({
-                        content: `⏳ Ağacı henüz yeni süsledin! Tekrar süsleyip geliştirmek için **${kalanSaat} saat ${kalanDakika} dakika** beklemelisin.`
-                    });
-                }
-
-                uData.lastAgac = now;
-                db[guildId].yilbasiAgac.totalGelistirme = (db[guildId].yilbasiAgac.totalGelistirme || 0) + 1;
-
-                // +50 XP Ödülü
-                const bonusXp = 50;
-                uData.xp = (uData.xp || 0) + bonusXp;
-
-                // Seviye atlama kontrolü
-                const newLvl = calculateLevel(uData.xp);
-                if (newLvl > (uData.level || 0)) {
-                    uData.level = newLvl;
-                    const roleId = db[guildId]?.levelRoles?.[String(newLvl)];
-                    if (roleId) interaction.member?.roles.add(roleId).catch(() => { });
-                }
-
-                saveDB(db);
-
-                const treeData = getYilbasiAgacData(db[guildId].yilbasiAgac.totalGelistirme);
-                const nextInfo = treeData.level === 5 ? 'Ağaç maksimum seviyeye ulaştı! ⭐' : `Bir sonraki aşama için son **${treeData.nextNeed}** süsleme kaldı!`;
-
-                const embed = new EmbedBuilder()
-                    .setTitle('🎄 Sunucu Yılbaşı Ağacı Geliştirildi!')
-                    .setDescription(
-                        `Harika bir iş çıkardın <@${interaction.user.id}>! Ağaca bir süs ekledin ve ışıklarını parlattın. ✨\n\n` +
-                        `🌟 **Ağacın Durumu:** **${treeData.title}** (Seviye ${treeData.level}/5)\n` +
-                        `📊 **İlerleme:** \`[${treeData.bar}] %${treeData.percent}\`\n` +
-                        `🎯 **Toplam Süsleme:** \`${db[guildId].yilbasiAgac.totalGelistirme} kez\`\n` +
-                        `🔔 **Aşama Durumu:** ${nextInfo}\n\n` +
-                        `🎁 **Kazanılan Ödül:** \`+${bonusXp} XP\` hesabına tanımlandı!`
-                    )
-                    .setImage(treeData.img)
-                    .setColor(0x2ecc71)
-                    .setFooter({ text: 'Memur Hüsnü Yılbaşı Etkinliği • 8 saatte bir tekrar kullanılabilir' })
-                    .setTimestamp();
-
-                return interaction.editReply({ embeds: [embed] });
+                const total = db[guildId].yilbasiAgac?.totalGelistirme || 0;
+                const treeData = getYilbasiAgacData(total);
+                return interaction.editReply({
+                    content:
+                        `🎄 **2027 Yılbaşı Ağacı etkinliği sona erdi!**\n` +
+                        `Ağacımız toplam **${total} süsleme** ile **${treeData.title}** *(Seviye ${treeData.level}/5)* aşamasında tamamlandı. Final hatıra görselini <#1580017928491892756> kanalında görebilirsin! ✨`
+                });
             }
 
             // 2. /kartopu (1 Saatte bir kartopu fırlatma, %50 isabet şansı)
