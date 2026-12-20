@@ -255,7 +255,6 @@ async function renderProfileCardPNG(data) {
         joinedStr = 'Bilinmiyor',
         createdStr = 'Bilinmiyor',
         sicilli = false,
-        piyangoBilet = null,
         bio = '',
         badges = [],
         boostBadges = [],
@@ -274,7 +273,7 @@ async function renderProfileCardPNG(data) {
 
     // 0. Rendered PNG önbellek kontrolü (tuval bile oluşturmadan 0.05 ms'de döner!)
     const boostKey = Array.isArray(boostBadges) ? boostBadges.map(b => b.label).join(',') : '';
-    const cacheKey = `${theme.id}|${displayName}|${username}|${avatarUrl || ''}|${bannerUrl || ''}|${accentHex}|${level}|${title}|${rankPos}|${totalRanked}|${xp}|${prevXp}|${nextXp}|${isMaxLevel ? 1 : 0}|${isOptedOut ? 1 : 0}|${papel}|${spentPapel}|${msgCount}|${voiceSeconds}|${totalInvites}|${cekilisWins}|${cekilisPapel}|${cekilisXp}|${joinedStr}|${createdStr}|${sicilli ? 1 : 0}|${piyangoBilet || ''}|${bio}|${boostKey}|${xpMult}|${guildName}|${activeTab}`;
+    const cacheKey = `${theme.id}|${displayName}|${username}|${avatarUrl || ''}|${bannerUrl || ''}|${accentHex}|${level}|${title}|${rankPos}|${totalRanked}|${xp}|${prevXp}|${nextXp}|${isMaxLevel ? 1 : 0}|${isOptedOut ? 1 : 0}|${papel}|${spentPapel}|${msgCount}|${voiceSeconds}|${totalInvites}|${cekilisWins}|${cekilisPapel}|${cekilisXp}|${joinedStr}|${createdStr}|${sicilli ? 1 : 0}|${bio}|${boostKey}|${xpMult}|${guildName}|${activeTab}`;
     const nowTs = Date.now();
     const cachedPng = PNG_RESULT_CACHE.get(cacheKey);
     if (cachedPng && cachedPng.expiresAt > nowTs) {
@@ -752,26 +751,26 @@ async function renderProfileCardPNG(data) {
             ...cardStyleOpts
         });
 
-        // 2027 Piyango Kartı
+        // Çekiliş & Şans Özeti Kartı
         const bx2 = 44;
         const by2 = 306;
         const bw2 = 872;
         const bh2 = 90;
         drawRoundedRect(ctx, bx2, by2, bw2, bh2, 18);
-        ctx.fillStyle = piyangoBilet ? 'rgba(16, 185, 129, 0.09)' : 'rgba(255, 255, 255, 0.045)';
+        ctx.fillStyle = cekilisWins > 0 ? 'rgba(16, 185, 129, 0.08)' : theme.cardFill;
         ctx.fill();
         ctx.lineWidth = 1.2;
-        ctx.strokeStyle = piyangoBilet ? 'rgba(16, 185, 129, 0.45)' : 'rgba(255, 255, 255, 0.09)';
+        ctx.strokeStyle = cekilisWins > 0 ? 'rgba(16, 185, 129, 0.35)' : theme.cardStroke;
         ctx.stroke();
 
         ctx.font = '600 11.5px Poppins';
         ctx.fillStyle = '#94a3b8';
-        ctx.fillText('2027 YILBAŞI MİLLİ PİYANGOSU', bx2 + 24, by2 + 32);
+        ctx.fillText('SUNUCU ÇEKİLİŞ GEÇMİŞİ', bx2 + 24, by2 + 32);
 
         ctx.font = '700 22px Poppins';
-        ctx.fillStyle = piyangoBilet ? '#34d399' : '#cbd5e1';
+        ctx.fillStyle = cekilisWins > 0 ? '#34d399' : '#cbd5e1';
         ctx.fillText(
-            piyangoBilet ? `Şanslı Biletin Hazır: #${piyangoBilet}` : 'Henüz Bilet Alınmadı',
+            cekilisWins > 0 ? `Toplam ${cekilisWins.toLocaleString('tr-TR')} Çekiliş Kazandın!` : 'Henüz Çekiliş Kazanılmadı',
             bx2 + 24,
             by2 + 64
         );
@@ -780,7 +779,7 @@ async function renderProfileCardPNG(data) {
         ctx.font = '500 13px Poppins';
         ctx.fillStyle = '#94a3b8';
         ctx.fillText(
-            piyangoBilet ? 'Büyük Havuz: 500.000+ Papel' : '/piyango islem:al ile 100 Papel',
+            `${guildName} Etkinlik & Çekiliş Sistemi`,
             bx2 + bw2 - 24,
             by2 + 62
         );

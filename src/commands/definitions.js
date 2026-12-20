@@ -396,32 +396,6 @@ function getSlashCommands() {
             description: 'Sunucunun Yılbaşı Ağacını geliştirir ve XP kazandırır (8 saatte bir).'
         },
         {
-            name: 'piyango',
-            description: 'Yılbaşı piyango bileti satın alma, görüntüleme ve çekiliş sistemi.',
-            options: [
-                {
-                    name: 'islem',
-                    type: 3,
-                    description: 'Yapılacak işlemi seçin',
-                    required: true,
-                    choices: [
-                        { name: 'Bilet Satın Al (100 Papel - Kişi Başı 1 Bilet)', value: 'al' },
-                        { name: 'Biletimi Görüntüle', value: 'bilet' },
-                        { name: 'Katılımcı ve Bilet Durumu', value: 'liste' },
-                        { name: 'Piyango Çekilişini Yap (Sadece Yöneticiler)', value: 'cek' }
-                    ]
-                }
-            ]
-        },
-        {
-            name: 'hatira-rolu-ver',
-            description: 'Etkinlik buton rollerini alan tüm katılımcılara Hatıra Rolü tanımlar (Sadece Yöneticiler).',
-            default_member_permissions: PermissionsBitField.Flags.Administrator.toString(),
-            options: [
-                { name: 'rol', type: 8, description: 'Tüm katılımcılara dağıtılacak Hatıra Rolü', required: true }
-            ]
-        },
-        {
             name: 'oneri',
             description: 'Sunucu için yeni bir öneri gönderir (Açılan pencereye yazabilirsiniz).'
         },

@@ -42,11 +42,6 @@ function buildMarketView(guild, guildDb, user) {
     const uData = (guildDb.users && guildDb.users[user.id]) || {};
     const userPapel = uData.papel || 0;
     const marketRoles = guildDb.marketRoles || [];
-    const hasTicket = Boolean(guildDb.piyango?.biletler?.[user.id]);
-    const rawTicket = hasTicket ? guildDb.piyango.biletler[user.id] : null;
-    const ticketNo = typeof rawTicket === 'object' && rawTicket !== null ? rawTicket.no : rawTicket;
-    const piyangoKatilimci = Object.keys(guildDb.piyango?.biletler || {}).length;
-    const piyangoHavuz = 500000 + (piyangoKatilimci * 100);
 
     const selectOptions = [];
     let marketListing = '';
@@ -86,19 +81,12 @@ function buildMarketView(guild, guildDb, user) {
         }).join('\n\n');
     }
 
-    const ticketStatusText = hasTicket
-        ? `🎟️ **Piyango Biletiniz:** \`#${ticketNo}\` *(Alındı)* ✅\n> 🏆 **Güncel İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*`
-        : `🎟️ **Milli Piyango Bileti:** \`100 Papel\` *(Aşağıdaki butondan satın alabilirsiniz)*\n> 🏆 **Güncel İkramiye Havuzu:** \`${piyangoHavuz.toLocaleString('tr-TR')} Papel\` *(500.000 Temel + ${piyangoKatilimci} Katılımcı)*`;
-
     const embed = new EmbedBuilder()
         .setAuthor({ name: `${guild.name} • Resmi Papel Marketi`, iconURL: guild.iconURL({ dynamic: true }) || undefined })
         .setTitle('🏪 Sunucu Mağazası & Rol Satın Alım Noktası')
         .setColor(0x5865F2)
         .setDescription(
             `💳 **Mevcut Bakiyeniz:** \`${userPapel.toLocaleString('tr-TR')} Papel\` 💵\n\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `### 🎟️ 2027 Yılbaşı Özel Ürünü\n` +
-            `> ${ticketStatusText}\n\n` +
             `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
             `### 🛍️ Satışta Olan Roller & Ayrıcalıklar\n\n` +
             `${marketListing}\n\n` +
@@ -125,8 +113,7 @@ function buildMarketView(guild, guildDb, user) {
         new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilim').setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId('btn_open_theme_shop').setLabel('Kart Temaları').setEmoji('🎨').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Yenile').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Kazanılır?').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('btn_market_buy_lottery').setLabel(hasTicket ? 'Biletim: #' + ticketNo : 'Piyango (100 Papel)').setEmoji('🎟️').setStyle(hasTicket ? ButtonStyle.Secondary : ButtonStyle.Danger).setDisabled(hasTicket)
+        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Kazanılır?').setStyle(ButtonStyle.Secondary)
     ));
 
     return { embeds: [embed], components, ephemeral: true };
@@ -190,8 +177,7 @@ function buildPublicMarketPayload(guild, guildDb) {
     components.push(new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilini aç').setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId('btn_open_theme_shop').setLabel('Kart temaları').setEmoji('🎨').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl kazanılır?').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('btn_public_market_buy_lottery').setLabel('Piyango (100 papel)').setEmoji('🎟️').setStyle(ButtonStyle.Secondary)
+        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl kazanılır?').setStyle(ButtonStyle.Secondary)
     ));
 
     return {
