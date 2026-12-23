@@ -250,8 +250,6 @@ async function renderProfileCardPNG(data) {
         cekilisWins = 0,
         cekilisPapel = 0,
         cekilisXp = 0,
-        kartopuAtilan = 0,
-        kartopuIsabet = 0,
         joinedStr = 'Bilinmiyor',
         createdStr = 'Bilinmiyor',
         sicilli = false,

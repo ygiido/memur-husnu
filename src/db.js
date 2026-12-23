@@ -288,9 +288,6 @@ function ensureGuildDB(db, guildId) {
     if (db[guildId].botKomutKanal === undefined) db[guildId].botKomutKanal = null;
     if (db[guildId].marketShowcaseChannelId === undefined) db[guildId].marketShowcaseChannelId = null;
     if (db[guildId].kickLinkWhitelistKanal === undefined) db[guildId].kickLinkWhitelistKanal = null;
-    if (!db[guildId].yilbasiAgac) db[guildId].yilbasiAgac = { level: 1, exp: 0, totalGelistirme: 0 };
-    if (!db[guildId].piyango) db[guildId].piyango = { aktif: true, biletFiyati: 100, biletler: {} };
-    if (!Array.isArray(db[guildId].etkinlikRolSahipleri)) db[guildId].etkinlikRolSahipleri = [];
     if (db[guildId].doubleXpUntil === undefined) db[guildId].doubleXpUntil = 0;
     if (db[guildId].kickKanal && !db[guildId].duyuruKanal) {
         db[guildId].duyuruKanal = db[guildId].kickKanal;

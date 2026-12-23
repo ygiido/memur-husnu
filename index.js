@@ -60,9 +60,6 @@ const {
     kufurTespitEt, otoCevaplar, allowedLinkDomains, isForbiddenLink
 } = require('./src/systems/moderation');
 const {
-    getYilbasiAgacData, ETKINLIK_ROLLER_CONFIG, buildEtkinlikRolePanel
-} = require('./src/systems/events2027');
-const {
     buildMarketView,
     syncPublicMarketShowcase: rawSyncPublicMarketShowcase,
     buildMarketPurchaseConfirm,
@@ -2006,9 +2003,7 @@ function buildButtonRoleDashboard(guild, guildDb, selectedChId = null, alertMsg 
     return { content: '', embeds: [embed], components };
 }
 
-// (2027 Yılbaşı & Kış Etkinlikleri motoru ./src/systems/events2027.js üzerinden yüklendi)
-
-// (Market, 3 Reyonlu #market Vitrini & Onaylı Satın Alma motoru ./src/systems/market.js üzerinden yüklendi)
+// (Market, #market Vitrini & Onaylı Satın Alma motoru ./src/systems/market.js üzerinden yüklendi)
 const syncPublicMarketShowcase = (guild, dbObj) => rawSyncPublicMarketShowcase(guild, dbObj, addLiveLog);
 
 const USER_FETCH_CACHE = new Map(); // userId -> { user, expiresAt }
@@ -2077,7 +2072,6 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
     const joinedTs = (memberObj && memberObj.joinedTimestamp) ? memberObj.joinedTimestamp : (uData.lastJoin || null);
     const joinedStr = joinedTs ? new Date(joinedTs).toLocaleDateString('tr-TR') : 'Bilinmiyor';
     const createdStr = targetUser.createdTimestamp ? new Date(targetUser.createdTimestamp).toLocaleDateString('tr-TR') : 'Bilinmiyor';
-    const ks = uData.kartopuStats || { atilan: 0, isabet: 0 };
     const { xpMult, papelMult } = getMemberMarketMultipliers(memberObj, guildDb);
     const boostBadges = [];
     if (hasCommunityRole(memberObj, guild)) boostBadges.push({ label: 'COMMUNITY', color: '#22d3ee', kind: 'community' });
@@ -2107,8 +2101,6 @@ async function buildUserProfileCard(targetUser, guild, guildDb, activeTab = 'gen
         cekilisWins,
         cekilisPapel,
         cekilisXp,
-        kartopuAtilan: ks.atilan || 0,
-        kartopuIsabet: ks.isabet || 0,
         joinedStr,
         createdStr,
         sicilli: Boolean(uData.sicilli),
@@ -2630,8 +2622,6 @@ async function safeReply(interaction, payload) {
         console.error('safeReply Hatası:', err.message);
     }
 }
-
-const etkinlikPaneliLocks = new Set();
 
 // Sabit Yetki & Hızlı Komut Setleri (Her etkileşimde yeniden allocate edilmez — 0 GC yükü)
 const OWNER_ONLY_EXACT_IDS = new Set([
@@ -4189,19 +4179,7 @@ client.on('interactionCreate', async interaction => {
             // YILBAŞI & KIŞ ETKİNLİĞİ KOMUTLARI
             // ============================================================================
 
-            // 1. /agac (Etkinlik sona erdi — kullanıma kapatıldı)
-            if (commandName === 'agac') {
-                ensureGuildDB(db, guildId);
-                const total = db[guildId].yilbasiAgac?.totalGelistirme || 0;
-                const treeData = getYilbasiAgacData(total);
-                return interaction.editReply({
-                    content:
-                        `🎄 **2027 Yılbaşı Ağacı etkinliği sona erdi!**\n` +
-                        `Ağacımız toplam **${total} süsleme** ile **${treeData.title}** *(Seviye ${treeData.level}/5)* aşamasında tamamlandı. Final hatıra görselini <#1580017928491892756> kanalında görebilirsin! ✨`
-                });
-            }
-
-            // (Yılbaşı /piyango ve /hatira-rolu-ver komutları etkinlik bitimiyle kaldırıldı)
+            // (Tüm geçici 2027 Yılbaşı & Kış Etkinliği komutları kaldırıldı)
         }
 
         // ------------------------------------------------------------------------
@@ -5777,81 +5755,6 @@ client.on('interactionCreate', async interaction => {
                 return interaction.reply(buildMarketView(interaction.guild, db[guildId], interaction.user)).catch(() => { });
             }
 
-            // Kış Festivali Eğlence Rol Butonları (btn_ev_*)
-            if (customId.startsWith('btn_ev_')) {
-                ensureGuildDB(db, guildId);
-                const roleConfig = ETKINLIK_ROLLER_CONFIG.find(c => c.id === customId);
-                if (!roleConfig) return;
-
-                const member = interaction.member;
-                if (!member) return;
-
-                // Rolü bul veya otomatik oluştur
-                let role = interaction.guild.roles.cache.find(r => r.name === roleConfig.roleName);
-                if (!role) {
-                    // Cache'te yoksa API'den tüm rolleri fetch et
-                    const allRoles = await interaction.guild.roles.fetch().catch(() => null);
-                    if (allRoles) role = allRoles.find(r => r.name === roleConfig.roleName);
-                }
-
-                if (!role) {
-                    try {
-                        role = await interaction.guild.roles.create({
-                            name: roleConfig.roleName,
-                            color: roleConfig.color,
-                            reason: 'Memur Hüsnü Kış Festivali Eğlence Rolü'
-                        });
-                    } catch (e) {
-                        return safeReply(interaction, {
-                            content: `❌ \`${roleConfig.roleName}\` rolü oluşturulamadı. Lütfen botun rol oluşturma / yönetme yetkisini kontrol edin.`,
-                            ephemeral: true
-                        });
-                    }
-                }
-
-                // Aynı isimde eski mükerrer kopyalar kalmışsa hepsini temizle, tekile bağla
-                const duplicateRoles = interaction.guild.roles.cache.filter(r => r.name === roleConfig.roleName && r.id !== role.id);
-                for (const [, dRole] of duplicateRoles) {
-                    await member.roles.remove(dRole.id).catch(() => { });
-                    await dRole.delete('Mükerrer etkinlik rolü temizliği').catch(() => { });
-                }
-
-                const hasRoleNow = member.roles.cache.has(role.id);
-
-                if (hasRoleNow) {
-                    await member.roles.remove(role.id).catch(() => { });
-                    return safeReply(interaction, {
-                        content: `❄️ **${roleConfig.roleName}** rolü üzerinizden çıkarıldı.`,
-                        ephemeral: true
-                    });
-                } else {
-                    // Tekil Rol Kuralı: Üyenin üzerindeki diğer kış festivali rollerini kaldır
-                    let swappedRoleName = null;
-                    for (const otherCfg of ETKINLIK_ROLLER_CONFIG) {
-                        if (otherCfg.id === customId) continue;
-                        const otherRole = interaction.guild.roles.cache.find(r => r.name === otherCfg.roleName);
-                        if (otherRole && member.roles.cache.has(otherRole.id)) {
-                            await member.roles.remove(otherRole.id).catch(() => { });
-                            swappedRoleName = otherCfg.roleName;
-                        }
-                    }
-
-                    await member.roles.add(role.id).catch(() => { });
-
-                    // Kullanıcıyı hatıra rolü katılımcı listesine kaydet
-                    if (!db[guildId].etkinlikRolSahipleri.includes(member.id)) {
-                        db[guildId].etkinlikRolSahipleri.push(member.id);
-                        saveDB(db);
-                    }
-
-                    const swapNote = swappedRoleName ? `\n*(Eski rolünüz **${swappedRoleName}** üzerinizden alındı)*` : '';
-                    return safeReply(interaction, {
-                        content: `🎉 **${roleConfig.roleName}** rolü üzerinize tanımlandı!${swapNote}\nKış festivali katılımcı listesine kaydedildiniz. Etkinlik sonunda açılacak **2027 Hatıra Rolünü** almaya hak kazandınız! ⛄`,
-                        ephemeral: true
-                    });
-                }
-            }
-
             if (customId.startsWith('btn_prof_tab_')) {
                 await interaction.deferUpdate().catch(() => { });
                 ensureGuildDB(db, guildId);
@@ -7116,41 +7019,6 @@ client.on('messageCreate', async message => {
         if (uDataMsg.papel === undefined) uDataMsg.papel = 0;
         if (uDataMsg.msgCount === undefined) uDataMsg.msgCount = 0;
         if (uDataMsg.lastMsgTime === undefined) uDataMsg.lastMsgTime = 0;
-
-        // Günlük Giriş / İlk Mesaj Yılbaşı Etkinlik Hediyesi (5-20 Papel & 50-200 XP)
-        const todayStr = new Date().toISOString().split('T')[0];
-        if (uDataMsg.lastDailyEventGift !== todayStr) {
-            uDataMsg.lastDailyEventGift = todayStr;
-            const giftPapel = Math.floor(Math.random() * 16) + 5; // 5 - 20 Papel
-            const giftXp = Math.floor(Math.random() * 151) + 50;  // 50 - 200 XP
-
-            uDataMsg.papel = (uDataMsg.papel || 0) + giftPapel;
-            uDataMsg.xp = (uDataMsg.xp || 0) + giftXp;
-
-            // Seviye kontrolü
-            const newLvl = calculateLevel(uDataMsg.xp);
-            if (newLvl > uDataMsg.level) {
-                uDataMsg.level = newLvl;
-            }
-
-            const giftEmbed = new EmbedBuilder()
-                .setTitle('🎁 Günlük Kış Festivali Hediyeniz Geldi!')
-                .setDescription(
-                    `Selam <@${message.author.id}>! Bugünün ilk mesajını atarak kış festivali günlük sürpriz sandığını açtın! ❄️✨\n\n` +
-                    `💵 **Kazanılan:** \`+${giftPapel} Papel\`\n` +
-                    `⭐ **Kazanılan:** \`+${giftXp} XP\`\n\n` +
-                    `*Her gün ilk mesajında bu hediyeyi toplamayı unutma! Keyifli sohbetler.*`
-                )
-                .setColor(0xe67e22)
-                .setThumbnail('https://cdn-icons-png.flaticon.com/512/3800/3800024.png')
-                .setFooter({ text: 'Memur Hüsnü Günlük Etkinlik Hediyesi • Bu mesaj 15 saniye sonra silinecektir' });
-
-            message.reply({ embeds: [giftEmbed] })
-                .then(m => setTimeout(() => m.delete().catch(() => { }), 15000))
-                .catch(() => { });
-
-            saveDB(db);
-        }
 
         // Mesaj Cooldown (45 saniye)
         if (nowTime - uDataMsg.lastMsgTime >= 45000) {

@@ -17,8 +17,7 @@ function isAlwaysLoseUser(guildId, userId) {
 
 const PUBLIC_COMMANDS = new Set([
     'profil', 'rank', 'siralama', 'top', 'market', 'gunluk',
-    'yazitura', 'slot', 'blackjack', 'bj', 'radyo',
-    'agac'
+    'yazitura', 'slot', 'blackjack', 'bj', 'radyo'
 ]);
 
 const XP_LEVELS = [

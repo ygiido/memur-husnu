@@ -392,10 +392,6 @@ function getSlashCommands() {
             ]
         },
         {
-            name: 'agac',
-            description: 'Sunucunun Yılbaşı Ağacını geliştirir ve XP kazandırır (8 saatte bir).'
-        },
-        {
             name: 'oneri',
             description: 'Sunucu için yeni bir öneri gönderir (Açılan pencereye yazabilirsiniz).'
         },
