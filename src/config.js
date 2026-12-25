@@ -24,10 +24,10 @@ const XP_LEVELS = [
     { level: 1, xp: 50000, title: 'Wanderer' },
     { level: 2, xp: 150000, title: 'Scout' },
     { level: 3, xp: 400000, title: 'Knight' },
-    { level: 4, xp: 900000, title: 'Reaper' },
-    { level: 5, xp: 1600000, title: 'Overlord' },
-    { level: 6, xp: 2300000, title: 'Mythic' },
-    { level: 7, xp: 3000000, title: 'ETERNAL' }
+    { level: 4, xp: 1200000, title: 'Reaper' },
+    { level: 5, xp: 3000000, title: 'Overlord' },
+    { level: 6, xp: 6000000, title: 'Mythic' },
+    { level: 7, xp: 10000000, title: 'ETERNAL' }
 ];
 
 function cleanRoleTitle(name) {
