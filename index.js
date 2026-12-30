@@ -1262,7 +1262,8 @@ async function applyJail(member, guild, reason) {
 
 // Küfür Uyarısı (24 Saatlik Zaman Aşımı Korumalı) ve 3. İhlalde Hapis Fonksiyonu
 async function handleProfanity(message, db, guildId) {
-    await message.delete().catch(() => { });
+    // Mesajı milisaniyesinde sil (uyarı ve DB yazımını paralel yürüt — ErensiBOT'tan hızlı!)
+    const deletePromise = message.delete().catch(() => { });
     ensureGuildDB(db, guildId);
     if (!db[guildId].users[message.author.id]) {
         db[guildId].users[message.author.id] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0 };
@@ -1282,16 +1283,18 @@ async function handleProfanity(message, db, guildId) {
     saveDB(db);
 
     if (userData.kufurUyari < 3) {
-        message.channel.send(`<@${message.author.id}>, lütfen üslubunuza dikkat edin. Sunucuda küfür ve argo kullanımı yasaktır. (**${userData.kufurUyari}/3 Uyarı**)\n*(Uyarılarınız 24 saat temiz kalırsanız otomatik sıfırlanır)*`).then(m => setTimeout(() => m.delete().catch(() => { }), 6500));
+        message.channel.send(`<@${message.author.id}>, lütfen üslubunuza dikkat edin. Sunucuda küfür ve argo kullanımı yasaktır. (**${userData.kufurUyari}/3 Uyarı**)\n*(Uyarılarınız 24 saat temiz kalırsanız otomatik sıfırlanır)*`).then(m => setTimeout(() => m.delete().catch(() => { }), 6500)).catch(() => { });
         sendLog(message.guild, 'logCeza', {
             title: 'Küfür / Argo Uyarısı',
             desc: `**Kullanıcı:** <@${message.author.id}>\n**Kanal:** <#${message.channel.id}>\n**Uyarı Sayısı:** ${userData.kufurUyari}/3\n**Silinen Mesaj:** ${message.content}`,
             color: 0xfee75c
         });
+        await deletePromise;
     } else {
         userData.kufurUyari = 0;
         userData.lastKufurTime = null;
         saveDB(db);
+        await deletePromise;
         await applyJail(message.member, message.guild, "Küfür / Hakaret (3. İhlal)");
     }
 }
@@ -7004,8 +7007,23 @@ client.on('messageCreate', async message => {
 
     if (message.author.bot || !message.member) return;
 
+    // 0. ÖNCELİKLİ ANLIK KÜFÜR & REKLAM KONTROLÜ (0 ms gecikme — XP/DB işlemlerinden ÖNCE çalışır!)
+    const isMuaf = Boolean(db[guildId].muafRol && message.member.roles.cache.has(db[guildId].muafRol));
+    const hasModRole = (rId) => Boolean(rId && message.member.roles.cache.has(rId));
+    const isYetkili = Boolean(hasModRole(db[guildId].altYetkiliRol) || hasModRole(db[guildId].ustYetkiliRol) || hasModRole(db[guildId].yetkiliRol));
+    const isAdmin = message.member.permissions.has(PermissionsBitField.Flags.Administrator);
+    const isProtected = Boolean(isAdmin || isYetkili || isMuaf);
+
+    if (db[guildId].kufurEngel && !isProtected) {
+        const customWords = db[guildId].customKufurler || [];
+        if (kufurTespitEt(message.content, customWords)) {
+            await handleProfanity(message, db, guildId);
+            return;
+        }
+    }
+
     // ========================================================================
-    // XP VE PAPEL SİSTEMİ (MESAJ BAŞI XP & HER 50 MESAJDA 1 PAPEL)
+    // XP VE PAPEL SİSTEMİ (MESAJ BAŞI XP & HER 100 MESAJDA 1 PAPEL)
     // ========================================================================
     const nowTime = Date.now();
     ensureGuildDB(db, guildId);
@@ -7067,20 +7085,6 @@ client.on('messageCreate', async message => {
             }
 
             saveDB(db);
-        }
-    }
-
-    const isMuaf = Boolean(db[guildId].muafRol && message.member.roles.cache.has(db[guildId].muafRol));
-    const hasModRole = (rId) => Boolean(rId && message.member.roles.cache.has(rId));
-    const isYetkili = Boolean(hasModRole(db[guildId].altYetkiliRol) || hasModRole(db[guildId].ustYetkiliRol) || hasModRole(db[guildId].yetkiliRol));
-    const isAdmin = message.member.permissions.has(PermissionsBitField.Flags.Administrator);
-    const isProtected = Boolean(isAdmin || isYetkili || isMuaf);
-
-    if (db[guildId].kufurEngel && !isProtected) {
-        const customWords = db[guildId].customKufurler || [];
-        if (kufurTespitEt(message.content, customWords)) {
-            await handleProfanity(message, db, guildId);
-            return;
         }
     }
 

@@ -1,40 +1,58 @@
 const CHAR_MAP = {
     '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '6': 'b', '7': 't', '8': 'b', '9': 'g',
     '@': 'a', '$': 's', '!': 'i', '¡': 'i', '|': 'i', '+': 't', '€': 'e', '£': 'e',
-    'ç': 'c', 'ğ': 'g', 'ı': 'i', 'ö': 'o', 'ş': 's', 'ü': 'u', 'â': 'a', 'î': 'i', 'û': 'u',
-    'q': 'k', 'w': 'v', 'x': 'ks'
+    'ç': 'c', 'ğ': 'g', 'ı': 'i', 'İ': 'i', 'ö': 'o', 'ş': 's', 'ü': 'u', 'â': 'a', 'î': 'i', 'û': 'u',
+    'w': 'v', 'x': 'ks',
+    // Kiril & Yunan homoglyph (benzer harf) atlatma koruması
+    'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'к': 'k', 'м': 'm', 'т': 't', 'х': 'h', 'у': 'y', 'і': 'i', 'ѕ': 's',
+    'α': 'a', 'ε': 'e', 'ο': 'o', 'ρ': 'p', 'κ': 'k', 'ι': 'i'
 };
 
-const BYPASS_REGEX = /(?:^|[\s\W_])([a4@][\s\W_]*[m][\s\W_]*[kqv]|[a4@][\s\W_]*[kq]|[o0][\s\W_]*[cç]|[p][\s\W_]*[i1!][\s\W_]*[cç]|[s5$][\s\W_]*[i1!][\s\W_]*[k]|[s5$][\s\W_]*[g]|[m][\s\W_]*[kq])(?:[\s\W_]|$)/i;
+// Yanlış pozitif (False Positive) önleyici masum Türkçe kelimeler — harf dönüşümünden ÖNCE maskelenir!
+const SAFE_TURKISH_REGEX = /\b(götür\w*|gotur\w*|sıkıntı\w*|sikinti\w*|sıkıl\w*|sıkış\w*|sıkı\w*|sıkma\w*|sıkça|sık\b|siklet\w*|boks\w*|amca\w*|ampul\w*|amatör\w*|amator\w*|amasya\w*|amaç\w*|amac\w*|amacı\w*|amaci\w*|ocak\w*|yaramaz\w*|yarar\w*|yaralan\w*|yaralı\w*|yarali\w*|yarat\w*|yaran\w*|yarım\w*|yarim\w*|yarın\w*|yarin\w*|yarış\w*|yaris\w*|piknik\w*|picnic\w*|kaltaban\w*|sokul\w*|sokak\w*|soket\w*|sokuş\w*|gök\w*|göz\w*|göster\w*|gönder\w*|gönül\w*|göl\w*|göre\w*|görm\w*|görd\w*|görüş\w*|görev\w*|gövde\w*|ibret\w*|ibrik\w*|ibadet\w*|puşkin\w*|koyun\w*|koyul\w*|koyma\w*|kodla\w*|kodlama\w*|kodu\b|kodun\b)\b/gi;
+
+// Boşluk/noktalama ile ayrılmış küfür atlatmaları (a.m.k, a.q, o ç, p i ç, s i k, g ö t, i b n e, s g, m k vb.)
+const BYPASS_REGEX = /(?:^|[\s\W_])([a4@][\s\W_]*[m][\s\W_]*[kqv]|[a4@][\s\W_]*q|[o0][\s\W_]*[cç]|[p][\s\W_]*[i1!][\s\W_]*[cç]|[s5$][\s\W_]*[i1!][\s\W_]*[kq]|[s5$][\s\W_]*[g]|[m][\s\W_]*[kq]|[g9][\s\W_]*[o0ö][\s\W_]*[t7]|[i1!][\s\W_]*[b68][\s\W_]*[n][\s\W_]*[e3]|[p][\s\W_]*[uü][\s\W_]*[s5$ş][\s\W_]*[t7]|[b68][\s\W_]*[o0][\s\W_]*[k])(?:[\s\W_]|$)/i;
 const O_COCUGU_REGEX = /(?:^|[\s\W_])o[\s\._\-\*]*[cç]o[cç]u(?:[gğk][uü]?)?(?:[\s\W_]|$)/i;
-const PREFIX_KUFUR_REGEX = /^(siktir|sikis|siker|sikey|sikim|orospu|oruspu|pezevenk|yavsak|amcik|yarrak|yarak|gotveren|kahpe|kaltak|siktimin|siktigimin)/;
+
+// Türkçe ekleri kapsayan kök tabanlı küfür regex'i (normal & dedupe kelimelerde çalışır)
+const ROOT_KUFUR_REGEX = /^(siktir|sikti|siktig|siktim|sikil|sikis|siker|sikey|sikiy|sikic|sikc|sikim|sikem|sikik|sikko|sikin|sktr|skm|skym|skeyim|orosp|orusp|orosb|orsp|pezeven|pzvnk|yavsa|amcik|amcig|amck|amcuk|yarrak|yarrag|yarram|yarak|yarag|yaraam|dalyar|gotver|gotlek|gotten|goten|gotum|gotun|gotune|gotunu|gotu\b|gote\b|gotler|gotluk|gotsun|gotogl|kahpe|kahbe|kaltak|kaltag|kancik|kancig|kevase|surtuk|fahise|kerhane|gavat|ibne|ipne|pust|picler|picsin|piclik|picin|picim|pici\b|pice\b|picogl|tasak|tassak|tasag|tassag|dasak|dassak|dasag|dassag|amina|amini|aminiz|amkoy|amkya|kodum|kodugum|koyim|koyayim|koyam|sokayim|sokarim|sokam|sokuk|anani|ananin|bacini|bacinin|avradin|sulaleni|ecdadini|ebeni|boktan|boklu|bokum|bokun|boku\b|boklar|serefsiz|haysiyetsiz|namussuz|itoglu|kopekoglu|lavuk|zibidi|angut|amguard|fuck|motherfuck|bitch|asshole|cunt|dickhead|whore|bastard)/;
 
 const KELIME_BAZLI_KUFURLER_SET = new Set([
-    'amk', 'amc', 'amq', 'aq', 'oc', 'oç', 'pic', 'piç', 'sik', 'sg', 'mk', 'mq',
-    'got', 'göt', 'amcik', 'amck', 'amcuk',
-    'siki', 'sikim', 'sikin', 'sikis', 'siker', 'sikerim', 'sikeyim', 'sikik', 'siktir', 'sktr', 'siktin', 'sokuk', 'sokarim', 'sokam',
-    'siktimin', 'siktigimin',
-    'yarak', 'yarrak', 'yarag', 'yarrag', 'yarram', 'yaraam',
+    'amk', 'amc', 'amq', 'aq', 'aqm', 'oc', 'oç', 'pic', 'piç', 'sik', 'siq', 'siki', 'sg', 'mk', 'mq', 'skm', 'sktr', 'siqtir',
+    'got', 'göt', 'goten', 'gotten', 'amcik', 'amck', 'amcuk',
+    'yarak', 'yarrak', 'yarag', 'yarrag', 'yarram', 'yaraam', 'dalyarak', 'dalyarrak',
     'orspu', 'orospu', 'oruspu', 'orosbu', 'orusbu',
-    'pezevenk', 'pezeveng', 'pzvnk', 'gavat', 'kaltak', 'kahpe', 'kahbe', 'kancik', 'kevase', 'kaltag',
-    'ibne', 'ipne', 'puşt', 'pust', 'yavsak', 'yavşak', 'gotten', 'gotveren', 'götveren', 'gotlek', 'götlek',
-    'dalyarak', 'dalyarrak', 'malafat', 'taşak', 'tasak', 'tassak', 'daşak', 'dasak', 'dassak',
-    'angut', 'lavuk', 'zibidi', 'haysiyetsiz', 'serefsiz', 'şerefsiz', 'namussuz', 'itoglu', 'kopekoglu',
-    'amguard'
+    'pezevenk', 'pezeveng', 'pzvnk', 'gavat', 'kaltak', 'kahpe', 'kahbe', 'kancik', 'kevase', 'kaltag', 'surtuk', 'fahise',
+    'ibne', 'ipne', 'pust', 'puşt', 'yavsak', 'yavşak', 'gotveren', 'götveren', 'gotlek', 'götlek',
+    'malafat', 'tasak', 'tassak', 'dasak', 'dassak', 'bok',
+    'angut', 'lavuk', 'zibidi', 'haysiyetsiz', 'serefsiz', 'namussuz', 'itoglu', 'kopekoglu', 'amguard',
+    'fck', 'fuk', 'stfu', 'wtf', 'bitch', 'slut', 'cunt', 'whore', 'asshole'
 ]);
 
 const AILE_VE_SAHIS_KUFURLERI = [
-    /anan[ıi]?n?\s*(am[ıi]|sik|got|bac|sülale|ecdad|avrad|avrat|mezari)/i,
-    /anan[ıi]\s*(sike|sikt|sok|sik|ye)/i,
+    /anan[ıi]?n?\s*(am[ıi]|sik|got|bac|sülale|sulale|ecdad|avrad|avrat|mezari|koy)/i,
+    /anan[ıi]\s*(sike|sikt|sok|sik|ye|avrad)/i,
     /bac[ıi]n[ıi]\s*(sike|sikt|sok|sik)/i,
     /s[uü]l[aâ]len[ıi]\s*(sike|sikt|sok|sik)/i,
     /ecdad[ıi]n[ıi]\s*(sike|sikt|sok|sik)/i,
     /avrad[ıi]n[ıi]\s*(sike|sikt|sok|sik)/i,
-    /am[ıi]na\s*(koy|sok|cak|yag|soki|kor|kod|koyd)/i,
+    /am[ıi]na\s*(koy|sok|cak|yag|soki|kor|kod|koyd|bas)/i,
     /am\s*(feryad|guard|hosaf)/i,
     /d[oö]l\s*israf/i,
-    /am[ıi]n[ıi]\s*(sik|sok|des)/i,
-    /g[oö]t[uü]n[eü]\s*(koy|sok|gir)/i
+    /am[ıi]n[ıi]\s*(sik|sok|des|yala)/i,
+    /g[oö]t[uü]n[eü]\s*(koy|sok|gir|ver)/i,
+    /s[i1!]kt[i1!]r\s*g[i1!]t/i,
+    /a[ğg]z[ıi]na\s*(s[ıi][cç]|ver|sok)/i,
+    /y[uü]z[uü]ne\s*(s[ıi][cç]|t[uü]k)/i
+];
+
+const AGIR_KOMBINASYONLAR = [
+    'orospu', 'oruspu', 'orosbu', 'orusbu', 'pezevenk', 'pezeveng', 'siktir', 'sikerim', 'sikeyim', 'sikiyim', 'sikis', 'sikcem', 'siktimin', 'siktigimin',
+    'amcik', 'aminakoy', 'aminasok', 'aminisik', 'ananisik', 'ananisikeyim', 'bacinisik', 'sulalenisik', 'avradinisik', 'ecdadinisik',
+    'yarrak', 'yarram', 'yaragim', 'yarragim', 'dalyarak', 'gotveren', 'gotten', 'goten', 'yavsak', 'kahpe', 'kahbe', 'kaltak', 'gavat',
+    'orcocu', 'orospucocu', 'amkoyim', 'amkoyayim', 'dolisrafi', 'gotlek', 'amguard', 'tassak', 'dassak', 'tassag', 'dassag',
+    'picoglupic', 'kodumun', 'kodugum', 'motherfucker', 'fuckyou'
 ];
 
 function kufurTespitEt(metin, customList = []) {
@@ -42,53 +60,68 @@ function kufurTespitEt(metin, customList = []) {
 
     const cleanMetin = metin
         .replace(/[\u200B-\u200D\uFEFF\u2060\u200E\u200F\u00AD\u034F\u115F\u1160\u17B4\u17B5\u3164\uFFA0]/g, '')
-        .normalize('NFKD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/<@!?\d+>|<@&\d+>|<#\d+>|<a?:\w+:\d+>/g, ' ');
+        .replace(/https?:\/\/[^\s]+/gi, ' ')
+        .replace(/<@!?\d+>|<@&\d+>|<#\d+>|<a?:\w+:\d+>/g, ' ')
+        .normalize('NFKC');
 
-    const text = cleanMetin.toLocaleLowerCase('tr-TR');
+    // Masum Türkçe kelimeleri harf katlamasından ÖNCE maskele (götürmek, sıkıntı, sıkıldım, boks, ocak, amcam vb.)
+    const lowerTr = cleanMetin.toLocaleLowerCase('tr-TR');
+    const safeMasked = lowerTr.replace(SAFE_TURKISH_REGEX, ' ');
 
     let normText = '';
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
+    for (let i = 0; i < safeMasked.length; i++) {
+        const ch = safeMasked[i];
         normText += CHAR_MAP[ch] || ch;
     }
 
-    const cleanPunctuation = normText.replace(/[\._\-\*\~\,\;\:\/\\\|\(\)\[\]\{\}\<\>\+\=\?\^\#\$\%\&\!\@]/g, ' ');
-    const dedupedPunct = cleanPunctuation.replace(/(.)\1+/g, '$1');
-    const wordsOnly = dedupedPunct.replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
-    const wordsArray = wordsOnly ? wordsOnly.split(' ') : [];
-    const strippedText = normText.replace(/(.)\1+/g, '$1').replace(/[^a-z]/g, '');
+    // Birleşik harf aksan kalıntılarını temizle
+    normText = normText.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+
+    const cleanPunctuation = normText.replace(/[\._\-\*\~\,\;\:\/\\\|\(\)\[\]\{\}\<\>\+\=\?\^\#\$\%\&\!\@`'"]/g, ' ');
+    const rawWordsOnly = cleanPunctuation.replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const rawWordsArray = rawWordsOnly ? rawWordsOnly.split(' ') : [];
+
+    const dedupedWordsOnly = rawWordsOnly.replace(/(.)\1+/g, '$1');
+    const dedupedWordsArray = dedupedWordsOnly ? dedupedWordsOnly.split(' ') : [];
+
+    const strippedRaw = normText.replace(/[^a-z]/g, '');
+    const strippedText = strippedRaw.replace(/(.)\1+/g, '$1');
 
     if (BYPASS_REGEX.test(normText)) return true;
     if (O_COCUGU_REGEX.test(normText)) return true;
 
     if (Array.isArray(customList) && customList.length > 0) {
         for (let i = 0; i < customList.length; i++) {
-            const cleanCustom = customList[i].toLowerCase().trim();
-            if (wordsArray.includes(cleanCustom) || strippedText.includes(cleanCustom)) return true;
+            const cleanCustom = customList[i].toLocaleLowerCase('tr-TR').trim();
+            if (!cleanCustom) continue;
+            let normCustom = '';
+            for (let j = 0; j < cleanCustom.length; j++) {
+                normCustom += CHAR_MAP[cleanCustom[j]] || cleanCustom[j];
+            }
+            const cleanC = normCustom.replace(/[^a-z]/g, '');
+            if (cleanC && (rawWordsArray.includes(cleanC) || dedupedWordsArray.includes(cleanC) || strippedRaw.includes(cleanC) || strippedText.includes(cleanC))) {
+                return true;
+            }
         }
     }
 
-    for (let i = 0; i < wordsArray.length; i++) {
-        const word = wordsArray[i];
-        if (KELIME_BAZLI_KUFURLER_SET.has(word)) return true;
-        if (PREFIX_KUFUR_REGEX.test(word)) return true;
+    // Hem ham hem dedupe kelimeleri kontrol et (gotten/yarrak/tassak/amkkk hepsini yakalar!)
+    for (let i = 0; i < rawWordsArray.length; i++) {
+        const wRaw = rawWordsArray[i];
+        if (KELIME_BAZLI_KUFURLER_SET.has(wRaw) || ROOT_KUFUR_REGEX.test(wRaw)) return true;
+    }
+    for (let i = 0; i < dedupedWordsArray.length; i++) {
+        const wDed = dedupedWordsArray[i];
+        if (KELIME_BAZLI_KUFURLER_SET.has(wDed) || ROOT_KUFUR_REGEX.test(wDed)) return true;
     }
 
     for (let i = 0; i < AILE_VE_SAHIS_KUFURLERI.length; i++) {
         if (AILE_VE_SAHIS_KUFURLERI[i].test(normText)) return true;
     }
 
-    const agirKombinasyonlar = [
-        'orospu', 'oruspu', 'orosbu', 'pezevenk', 'pezeveng', 'siktir', 'sikerim', 'sikeyim', 'sikis',
-        'amcik', 'aminakoy', 'aminasok', 'aminisik', 'ananisik', 'ananisikeyim', 'bacinisik', 'sulalenisik',
-        'yarrak', 'yarram', 'dalyarak', 'gotveren', 'gotten', 'yavsak', 'kahpe', 'kaltak', 'gavat', 'orcocu', 'orospucocu',
-        'amkoyim', 'amkoyayim', 'dolisrafi', 'gotlek', 'amguard'
-    ];
-
-    for (let agir of agirKombinasyonlar) {
-        if (strippedText.includes(agir)) return true;
+    for (let i = 0; i < AGIR_KOMBINASYONLAR.length; i++) {
+        const agir = AGIR_KOMBINASYONLAR[i];
+        if (strippedRaw.includes(agir) || strippedText.includes(agir)) return true;
     }
 
     return false;
