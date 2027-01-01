@@ -38,82 +38,80 @@ function getMarketRoleSelectEmoji(item) {
     return (item.durationDays && item.durationDays > 0) ? '⏳' : '👑';
 }
 
-function buildMarketView(guild, guildDb, user) {
+function buildMarketView(guild, guildDb, user, member = null) {
     const uData = (guildDb.users && guildDb.users[user.id]) || {};
     const userPapel = uData.papel || 0;
-    const marketRoles = guildDb.marketRoles || [];
+    const isCommunity = hasCommunityRole(member, guild);
+    const marketRoles = Array.isArray(guildDb.marketRoles)
+        ? [...guildDb.marketRoles].sort((a, b) => (b.price || 0) - (a.price || 0))
+        : [];
 
     const selectOptions = [];
-    let marketListing = '';
+    const lines = [];
 
     if (marketRoles.length === 0) {
-        marketListing = '> ⚠️ *Şu anda markette satışta olan aktif bir rol bulunmuyor.*';
+        lines.push('Şu anda markette satışta rol bulunmuyor.');
     } else {
-        marketListing = marketRoles.map((item, idx) => {
+        for (const item of marketRoles) {
             const role = guild.roles.cache.get(item.roleId);
             const rName = role ? role.name : 'Silinmiş Rol';
-            const durTag = formatDurationLabel(item.durationDays);
-            const isTemp = item.durationDays && item.durationDays > 0;
-            const durDisplay = isTemp ? `⏳ **${durTag}** *(Süre bitince otomatik kaldırılır)*` : '♾️ **Kalıcı (Ömür Boyu)**';
+            const isTemp = Boolean(item.durationDays && item.durationDays > 0);
+            const cleanDur = formatCleanMarketDuration(item.durationDays);
             const bonusLabel = formatMarketBonusLabel(item);
-            const descBonus = bonusLabel ? ` • ${bonusLabel}` : '';
+            const basePrice = item.price || 0;
+            const effPrice = getEffectiveMarketPrice(basePrice, isCommunity);
+
+            const extras = [];
+            if (isTemp) extras.push(cleanDur);
+            if (bonusLabel) extras.push(bonusLabel);
+            const extraInline = extras.length > 0 ? ` *(${extras.join(' · ')})*` : '';
+
+            const priceStr = (isCommunity && effPrice < basePrice)
+                ? `~~${basePrice.toLocaleString('tr-TR')}~~ **${effPrice.toLocaleString('tr-TR')} papel** 🪙`
+                : `**${basePrice.toLocaleString('tr-TR')} papel** 🪙`;
+
+            lines.push(`✦ <@&${item.roleId}> · ${priceStr}${extraInline}`);
+
+            const descParts = [
+                (isCommunity && effPrice < basePrice)
+                    ? `${effPrice.toLocaleString('tr-TR')} papel (-%20 Community)`
+                    : `${basePrice.toLocaleString('tr-TR')} papel`
+            ];
+            if (isTemp) descParts.push(cleanDur);
+            if (bonusLabel) descParts.push(bonusLabel);
 
             selectOptions.push({
-                label: `${isTemp ? `${durTag} ` : ''}${rName}`.slice(0, 100),
-                description: `${item.price.toLocaleString('tr-TR')} Papel — ${durTag}${descBonus}`.slice(0, 100),
-                value: item.roleId,
-                emoji: isTemp ? '⏳' : '👑'
+                label: rName.slice(0, 100),
+                description: descParts.join(' · ').slice(0, 100),
+                value: item.roleId
             });
-
-            if (bonusLabel) {
-                return (
-                    `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
-                    `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
-                    `> ├ ✨ **Özellik:** **${bonusLabel}**\n` +
-                    `> └ ⏱️ **Kullanım:** ${durDisplay}`
-                );
-            }
-            return (
-                `> 🛒 **#${idx + 1} — <@&${item.roleId}>**\n` +
-                `> ├ 💰 **Fiyat:** \`${item.price.toLocaleString('tr-TR')} Papel\` 💵\n` +
-                `> └ ⏱️ **Kullanım:** ${durDisplay}`
-            );
-        }).join('\n\n');
+        }
     }
 
+    const discountFooter = isCommunity ? ' · 🌐 **%20 Community indirimi aktif**' : '';
     const embed = new EmbedBuilder()
-        .setAuthor({ name: `${guild.name} • Resmi Papel Marketi`, iconURL: guild.iconURL({ dynamic: true }) || undefined })
-        .setTitle('🏪 Sunucu Mağazası & Rol Satın Alım Noktası')
-        .setColor(0x5865F2)
+        .setTitle('Rol marketi')
+        .setColor(0x2B2D31)
         .setDescription(
-            `💳 **Mevcut Bakiyeniz:** \`${userPapel.toLocaleString('tr-TR')} Papel\` 💵\n\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `### 🛍️ Satışta Olan Roller & Ayrıcalıklar\n\n` +
-            `${marketListing}\n\n` +
-            `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-            `💡 **Nasıl Satın Alınır?**\n` +
-            `• Aşağıdaki menüden almak istediğiniz rolü seçin, onay ekranı üzerinden işlemi güvenle tamamlayın.\n` +
-            `• Süreli rollerin süresi bittiğinde bot rolü profilinizden güvenle geri alır.`
-        )
-        .setThumbnail(guild.iconURL({ dynamic: true, size: 256 }) || undefined)
-        .setFooter({ text: guildDb.botKomutKanal ? `${guild.name} Resmi Papel Marketi • Memur Hüsnü` : 'Not: Bu market ekranı ve işlemler sadece size özeldir • Memur Hüsnü' })
-        .setTimestamp();
+            `${lines.join('\n')}\n\n` +
+            `Bakiyen: **${userPapel.toLocaleString('tr-TR')} papel** 🪙${discountFooter}\n` +
+            `Almak istediğin rolü menüden seç. Onay vermeden bakiyen değişmez.`
+        );
 
     const components = [];
     if (selectOptions.length > 0) {
         components.push(new ActionRowBuilder().addComponents(
             new StringSelectMenuBuilder()
                 .setCustomId('user_buy_market_role')
-                .setPlaceholder('🛒 Satın almak istediğiniz rolü seçin...')
+                .setPlaceholder('Almak istediğin rolü seç')
                 .addOptions(selectOptions.slice(0, 25))
         ));
     }
 
     components.push(new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilim').setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId('btn_open_theme_shop').setLabel('Kart Temaları').setEmoji('🎨').setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId('btn_open_market_view').setLabel('Yenile').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl Kazanılır?').setStyle(ButtonStyle.Secondary)
+        new ButtonBuilder().setCustomId('btn_market_my_profile').setLabel('Profilini aç').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('btn_open_theme_shop').setLabel('Kart temaları').setEmoji('🎨').setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId('btn_profile_how_it_works').setLabel('Nasıl kazanılır?').setStyle(ButtonStyle.Secondary)
     ));
 
     return { embeds: [embed], components, ephemeral: true };
@@ -415,16 +413,52 @@ async function processExpiredTempRoles(guild, db) {
 
     for (const item of guildDb.tempUserRoles) {
         if (item.expiresAt <= now) {
-            changed = true;
             const roleObj = guild.roles.cache.get(item.roleId);
-            const roleName = roleObj ? roleObj.name : 'Süreli Rol';
+            // Rol sunucudan tamamen silindiyse kaydı güvenle temizle
+            if (!roleObj) {
+                changed = true;
+                continue;
+            }
+
+            const roleName = roleObj.name;
             const marketItem = (guildDb.marketRoles || []).find(r => r.roleId === item.roleId);
             const bonusLbl = formatMarketBonusLabel(marketItem);
             const marketChannelMention = guildDb.marketShowcaseChannelId ? `<#${guildDb.marketShowcaseChannelId}>` : '`/market`';
 
-            const mem = guild.members.cache.get(item.userId) || await guild.members.fetch(item.userId).catch(() => null);
-            if (mem) {
-                await mem.roles.remove(item.roleId).catch(() => { });
+            let mem = guild.members.cache.get(item.userId) || null;
+            let memberGone = false;
+            if (!mem) {
+                try {
+                    mem = await guild.members.fetch(item.userId);
+                } catch (err) {
+                    if (err && (err.code === 10007 || err.status === 404)) {
+                        memberGone = true; // Üye sunucudan ayrılmış
+                    } else {
+                        // Geçici ağ/API hatası — kaydı silme, 30 sn sonra tekrar dene
+                        changed = true;
+                        const retries = (item.retryCount || 0) + 1;
+                        if (retries <= 15) {
+                            remainingRoles.push({ ...item, retryCount: retries });
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            if (memberGone || !mem) {
+                changed = true;
+                continue;
+            }
+
+            // Üyede rol zaten yoksa kaydı temizle
+            if (!mem.roles.cache.has(item.roleId)) {
+                changed = true;
+                continue;
+            }
+
+            try {
+                await mem.roles.remove(item.roleId);
+                changed = true;
 
                 // Üyeye DM'den süreli rol / boost bitiş bildirimi gönder (DM kapalıysa sessizce geç)
                 const dmEmbed = new EmbedBuilder()
@@ -439,6 +473,13 @@ async function processExpiredTempRoles(guild, db) {
                     .setTimestamp();
 
                 mem.send({ embeds: [dmEmbed] }).catch(() => { });
+            } catch (err) {
+                // Anlık Discord API hatasında kaydı silme — 30 sn sonra otomatik tekrar dene (maks 15 deneme)
+                changed = true;
+                const retries = (item.retryCount || 0) + 1;
+                if (retries <= 15) {
+                    remainingRoles.push({ ...item, retryCount: retries });
+                }
             }
         } else {
             remainingRoles.push(item);

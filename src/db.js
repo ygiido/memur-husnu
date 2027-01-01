@@ -203,7 +203,9 @@ async function initMongoDB() {
     }
 
     try {
-        loggerFn('MongoDB Atlas bağlantısı kuruluyor (Çok Koleksiyonlu Atomik Mimari)...');
+        const isLocalMongo = /127\.0\.0\.1|localhost/i.test(mongoUri);
+        const dbLabel = isLocalMongo ? 'Yerel MongoDB (127.0.0.1)' : 'MongoDB Bulut';
+        loggerFn(`${dbLabel} bağlantısı kuruluyor (Çok Koleksiyonlu Atomik Mimari)...`);
         mongoClient = new MongoClient(mongoUri);
         await mongoClient.connect();
         const db = mongoClient.db('memur_husnu');
@@ -212,7 +214,7 @@ async function initMongoDB() {
         usersCol = db.collection('users');
         legacyCol = db.collection('bot_data');
         mongoConnected = true;
-        loggerFn('✅ [MONGODB]: Atlas bulut veritabanına başarıyla bağlanıldı!');
+        loggerFn(`✅ [MONGODB]: ${dbLabel} veritabanına başarıyla bağlanıldı!`);
 
         // Yeni koleksiyonlarda veri var mı kontrol et
         const guildCount = await guildsCol.countDocuments();

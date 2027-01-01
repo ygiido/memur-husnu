@@ -307,7 +307,7 @@ const server = http.createServer((req, res) => {
         durum: isBotReady ? 'ONLINE (Çevrimiçi)' : 'BEKLENİYOR / KESİK',
         botIsmi: client && client.user ? client.user.tag : 'Giriş Yapılmadı',
         discordWebsocketDurumu: wsText,
-        mongoDurumu: isMongoConnected() ? 'BAĞLI (MongoDB Atlas — Çok Koleksiyonlu Atomik)' : 'YEREL (JSON Fallback)',
+        mongoDurumu: isMongoConnected() ? 'BAĞLI (Yerel MongoDB — Çok Koleksiyonlu Atomik)' : 'YEREL (JSON Fallback)',
         tokenTanimliMi: Boolean(process.env.TOKEN),
         aktifRadyolar: Array.from(radioPlayers.entries()).map(([gid, r]) => ({
             guildId: gid,
@@ -377,7 +377,7 @@ async function handleShutdown(signal) {
     try {
         await flushMongoBeforeShutdown();
         if (isMongoConnected()) {
-            addLiveLog('✅ [SHUTDOWN] Tüm güncel veriler MongoDB Atlas koleksiyonlarına kaydedildi.');
+            addLiveLog('✅ [SHUTDOWN] Tüm güncel veriler MongoDB koleksiyonlarına kaydedildi.');
         }
     } catch (e) {
         console.error('[SHUTDOWN] Hata:', e.message);
@@ -1121,14 +1121,17 @@ async function sendLog(guild, logCategory, options, files = []) {
     const channel = guild.channels.cache.get(channelId);
     if (channel) {
         const embedColor = options.color ? options.color : 0x2b2d31;
+        const safeTitle = options.title ? String(options.title).slice(0, 256) : undefined;
+        const rawDesc = options.desc !== undefined && options.desc !== null ? String(options.desc) : '';
+        const safeDesc = rawDesc.length > 4000 ? rawDesc.slice(0, 3997) + '...' : (rawDesc || ' ');
         const embed = new EmbedBuilder()
-            .setTitle(options.title)
-            .setDescription(options.desc)
+            .setDescription(safeDesc)
             .setColor(embedColor)
             .setTimestamp();
+        if (safeTitle) embed.setTitle(safeTitle);
         if (options.thumbnail) embed.setThumbnail(options.thumbnail);
         if (options.image) embed.setImage(options.image);
-        if (options.footer) embed.setFooter({ text: options.footer });
+        if (options.footer) embed.setFooter({ text: String(options.footer).slice(0, 2048) });
         channel.send({ embeds: [embed], files: files }).catch(() => { });
     }
 }
@@ -1303,7 +1306,7 @@ async function handleProfanity(message, db, guildId) {
 
 // Reklam ve Link Uyarısı / Kademeli Ceza (2. İhlalde Hapis)
 async function handleLinkViolation(message, db, guildId) {
-    await message.delete().catch(() => { });
+    const deletePromise = message.delete().catch(() => { });
     ensureGuildDB(db, guildId);
     if (!db[guildId].users[message.author.id]) {
         db[guildId].users[message.author.id] = { jailCount: 0, minorJailCount: 0, sicilli: false, kufurUyari: 0, spamWarn: 0, linkUyari: 0 };
@@ -1322,16 +1325,18 @@ async function handleLinkViolation(message, db, guildId) {
     saveDB(db);
 
     if (userData.linkUyari < 2) {
-        message.channel.send(`<@${message.author.id}>, sunucuda harici reklam veya izinsiz link paylaşımı yasaktır. (**${userData.linkUyari}/2 Uyarı**)\n*(Tekrarında otomatik hapis cezası uygulanır)*`).then(m => setTimeout(() => m.delete().catch(() => { }), 6500));
+        message.channel.send(`<@${message.author.id}>, sunucuda harici reklam veya izinsiz link paylaşımı yasaktır. (**${userData.linkUyari}/2 Uyarı**)\n*(Tekrarında otomatik hapis cezası uygulanır)*`).then(m => setTimeout(() => m.delete().catch(() => { }), 6500)).catch(() => { });
         sendLog(message.guild, 'logCeza', {
             title: 'Reklam / Yasaklı Link Uyarısı',
             desc: `**Kullanıcı:** <@${message.author.id}>\n**Kanal:** <#${message.channel.id}>\n**Uyarı:** ${userData.linkUyari}/2\n**Engellenen İçerik:** ${message.content}`,
             color: 0xfee75c
         });
+        await deletePromise;
     } else {
         userData.linkUyari = 0;
         userData.lastLinkTime = null;
         saveDB(db);
+        await deletePromise;
         await applyJail(message.member, message.guild, "İzinsiz Reklam / Yasaklı Link Paylaşımı");
     }
 }
@@ -2432,7 +2437,7 @@ setInterval(() => {
 // ============================================================================
 // BOT HAZIR OLDUĞUNDA, HAYALET ODA TEMİZLİĞİ VE SLASH KOMUT KURULUMU
 // ============================================================================
-client.once('ready', async () => {
+client.once('clientReady', async () => {
     addLiveLog(`🎉 Sistem aktif: ${client.user.tag} giriş yaptı! (${client.guilds.cache.size} sunucu)`);
 
     // Yedek kanalı açıldıysa derhal temizle ve sil
@@ -3814,7 +3819,7 @@ client.on('interactionCreate', async interaction => {
 
             if (commandName === 'market') {
                 ensureGuildDB(db, guildId);
-                const view = buildMarketView(interaction.guild, db[guildId], interaction.user);
+                const view = buildMarketView(interaction.guild, db[guildId], interaction.user, interaction.member);
                 return fastReply(interaction, { ...view, ephemeral: deferEphemeral }, deferEphemeral);
             }
 
@@ -5755,7 +5760,7 @@ client.on('interactionCreate', async interaction => {
 
             if (customId === 'btn_open_market_view') {
                 ensureGuildDB(db, guildId);
-                return interaction.reply(buildMarketView(interaction.guild, db[guildId], interaction.user)).catch(() => { });
+                return interaction.reply(buildMarketView(interaction.guild, db[guildId], interaction.user, interaction.member)).catch(() => { });
             }
 
             if (customId.startsWith('btn_prof_tab_')) {
@@ -7022,6 +7027,35 @@ client.on('messageCreate', async message => {
         }
     }
 
+    // 0b. ÖNCELİKLİ ANLIK LİNK / REKLAM & CAPS LOCK KONTROLÜ (XP/DB'den ÖNCE çalışır!)
+    if (!isProtected) {
+        if (db[guildId].linkEngel) {
+            const cachedInv = invitesCache.get(guildId);
+            const currentGuildInvites = cachedInv ? Array.from(cachedInv.keys()) : [];
+            if (message.guild.vanityURLCode) currentGuildInvites.push(message.guild.vanityURLCode);
+
+            if (isForbiddenLink(message.content, currentGuildInvites, message.channel.id, db[guildId].kickLinkWhitelistKanal)) {
+                await handleLinkViolation(message, db, guildId);
+                return;
+            }
+        }
+
+        if (db[guildId].capsEngel !== false) {
+            const textWithoutUrls = message.content.replace(/https?:\/\/[^\s]+/gi, '');
+            const lettersOnly = textWithoutUrls.replace(/[^a-zA-ZğüşıöçĞÜŞİÖÇ]/g, "");
+            if (lettersOnly.length > 5) {
+                const upperCount = lettersOnly.replace(/[^A-ZĞÜŞİÖÇ]/g, "").length;
+                if ((upperCount / lettersOnly.length) >= 0.75) {
+                    const delCaps = message.delete().catch(() => { });
+                    message.channel.send(`${message.member}, lütfen tamamı büyük harf (Caps Lock) içeren mesajlar yazmayalım.`).then(m => setTimeout(() => m.delete().catch(() => { }), 4000)).catch(() => { });
+                    sendLog(message.guild, 'logCeza', { title: 'Büyük Harf (Caps Lock) Uyarısı', desc: `**Kullanıcı:** <@${message.author.id}>\n**Kanal:** <#${message.channel.id}>\n**Mesaj:** ${message.content}`, color: 0xfee75c });
+                    await delCaps;
+                    return;
+                }
+            }
+        }
+    }
+
     // ========================================================================
     // XP VE PAPEL SİSTEMİ (MESAJ BAŞI XP & HER 100 MESAJDA 1 PAPEL)
     // ========================================================================
@@ -7112,32 +7146,6 @@ client.on('messageCreate', async message => {
     }
 
     if (isProtected) return;
-
-    // Link / Reklam Koruması (Akıllı Whitelist, Sunucu Davet İstisnası ve 2. İhlalde Hapis)
-    if (db[guildId].linkEngel) {
-        const cachedInv = invitesCache.get(guildId);
-        const currentGuildInvites = cachedInv ? Array.from(cachedInv.keys()) : [];
-        if (message.guild.vanityURLCode) currentGuildInvites.push(message.guild.vanityURLCode);
-
-        if (isForbiddenLink(message.content, currentGuildInvites, message.channel.id, db[guildId].kickLinkWhitelistKanal)) {
-            await handleLinkViolation(message, db, guildId);
-            return;
-        }
-    }
-
-    // Caps Lock Koruması (Linkler hariç tutulur ve panel ayarına bağlıdır)
-    if (db[guildId].capsEngel !== false) {
-        const textWithoutUrls = message.content.replace(/https?:\/\/[^\s]+/gi, '');
-        const lettersOnly = textWithoutUrls.replace(/[^a-zA-ZğüşıöçĞÜŞİÖÇ]/g, "");
-        if (lettersOnly.length > 5) {
-            const upperCount = lettersOnly.replace(/[^A-ZĞÜŞİÖÇ]/g, "").length;
-            if ((upperCount / lettersOnly.length) >= 0.75) {
-                await message.delete().catch(() => { });
-                message.channel.send(`${message.member}, lütfen tamamı büyük harf (Caps Lock) içeren mesajlar yazmayalım.`).then(m => setTimeout(() => m.delete().catch(() => { }), 4000));
-                sendLog(message.guild, 'logCeza', { title: 'Büyük Harf (Caps Lock) Uyarısı', desc: `**Kullanıcı:** <@${message.author.id}>\n**Kanal:** <#${message.channel.id}>\n**Mesaj:** ${message.content}`, color: 0xfee75c });
-            }
-        }
-    }
 
     // Kademeli Spam Koruması (1. İhlal: 3 Dk Timeout, 2. İhlal: Hapis)
     const now = Date.now();
